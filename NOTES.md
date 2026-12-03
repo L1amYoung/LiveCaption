@@ -306,13 +306,16 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   4. Đóng gói `.exe` (PyInstaller) + shortcut.
 - **Yêu cầu mới (03/12):** người khác dùng app trên máy CHƯA CÀI GÌ. Lần chạy đầu (và mỗi lần mở) phải tự kiểm tra
   thiếu gì rồi tự cài, không bắt người dùng gõ lệnh:
-  - Python package trong `requirements.txt` (soundcard, numpy, websockets, requests, sv-ttk, pywebview…) → thiếu thì
-    `pip install` (hiện tiến độ trong cửa sổ, không có cmd).
-  - WebView2 runtime → thiếu thì dùng launcher Tk dự phòng, hoặc mời tải (bootstrapper của Microsoft).
-  - Model offline → đã có nút tải/bỏ qua (models.py).
-  - Chưa có key → mở thẳng Cài đặt mục Kết nối.
-  - Tốt nhất: bản `.exe` đóng gói sẵn Python + thư viện, để máy trắng (chưa có Python) vẫn chạy được.
-    Nếu chưa đóng gói thì `run.bat` phải tự kiểm tra Python, thiếu thì báo/cài (winget `Python.Python.3.12`).
+  - Người dùng chốt (03/12): **cài HẾT tự động, không hỏi** — gồm cả model offline (bỏ bước "Tải / Không tải").
+  - Python package trong `requirements.txt` (soundcard, numpy, websockets, requests, sv-ttk, pywebview, sherpa-onnx,
+    ctranslate2, sentencepiece…) → thiếu thì tự `pip install` (hiện tiến độ trong cửa sổ, không có cmd).
+  - WebView2 runtime → thiếu thì tự tải bootstrapper của Microsoft và cài im lặng; lỗi thì dùng launcher Tk dự phòng.
+  - Model offline → tự tải luôn lần chạy đầu (`models.install()`), hiện % trong màn hình chờ.
+  - Chưa có key API → không chặn ở đâu khác: mở thẳng Cài đặt mục Kết nối, kèm link lấy key (Deepgram console,
+    AI Studio) và hướng dẫn ngắn từng bước; nhập xong bấm Kiểm tra là dùng được.
+    (Tin nhắn người dùng ghi "chưa có key api thì tự kia…" bị cụt; hiểu là "tự mở chỗ nhập key + hướng dẫn". Hỏi lại nếu khác.)
+  - **Máy chưa có cả Python → làm bản `.exe`** (PyInstaller, gói sẵn Python + thư viện + font; model tải lần đầu).
+    Người dùng đã đồng ý hướng này (03/12). Phát hành bằng file zip/installer + shortcut Desktop.
 
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.

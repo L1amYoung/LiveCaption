@@ -33,11 +33,16 @@ Lấy API key cho engine bạn chọn, dán vào `config.json` hoặc đặt bi�
 | **groq** | https://console.groq.com/keys | Miễn phí, tối đa 8 giờ/ngày | Chữ hiện sau khi người nói ngừng 1–3 s |
 | **local** | Không cần key | Miễn phí, chạy offline | Máy i5-3330 trễ 3–12 s, sai vài từ, chỉ để dự phòng |
 
-**Chủ đề họp (template):** chọn ở màn hình chính hoặc bấm Ctrl+K khi đang chạy.
+**Chủ đề họp (template):** chọn ở màn hình chính (app nhớ cho lần sau) hoặc bấm Ctrl+K khi đang chạy.
+- **Tự động:** app đếm từ khoá trong ~8 câu gần nhất rồi tự chọn IT / Kế toán / Thông thường (không tốn API).
 - **IT / phần mềm:** giữ thuật ngữ IT tiếng Anh (deploy, staging, merge request…).
 - **Kế toán / tài chính:** dùng thuật ngữ kế toán Việt (accrual = trích trước, reconciliation = đối chiếu…), giữ GST/SGD, số liệu chính xác.
 - **Hội thoại thông thường:** dịch tự nhiên, chỉ giữ tên riêng.
 Thêm chủ đề mới: thêm một mục vào `TOPICS` trong `live_caption/translate.py`.
+
+**Mở app không có cửa sổ cmd:** double-click `run.bat`, hoặc chạy một lần `powershell -ExecutionPolicy Bypass -File make_shortcut.ps1`
+để có shortcut "Live Caption" trên Desktop. Log và lỗi ghi vào `logs/live-caption.log`. Muốn xem log trực tiếp thì chạy
+`python -m live_caption.launcher` trong cmd.
 
 **Chuyển sang máy mới:** code (gồm mọi chỉnh sửa, cải tiến) nằm trên git. Model offline thì tải lại bằng nút trong app.
 Riêng `config.json` (từ riêng Họp/Game, tuỳ chỉnh, key) không lên git: vào Cài đặt → **Xuất cài đặt…** ở máy cũ,

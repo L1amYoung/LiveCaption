@@ -73,16 +73,56 @@ TOPICS = {
     },
 }
 DEFAULT_TOPIC = "it"
+AUTO = "auto"  # pick the topic from what is being said (detect_topic)
+TOPIC_CHOICES = {AUTO: "Tự động (nhận theo nội dung)", **{k: t["label"] for k, t in TOPICS.items()}}
+
+# Words that point to a topic when detecting it automatically (whole words, case-insensitive).
+TOPIC_HINTS = {
+    "it": ["deploy", "deployment", "staging", "production", "sprint", "bug", "bugs", "api", "merge request",
+           "pull request", "release", "backend", "back-end", "frontend", "front-end", "server", "database",
+           "hotfix", "pipeline", "qa", "uat", "ticket", "jira", "gitlab", "github", "repo", "branch", "commit",
+           "code review", "endpoint", "login", "app", "feature", "test case", "build"],
+    "accounting": ["invoice", "invoices", "accrual", "accruals", "ledger", "reconciliation", "reconcile",
+                   "depreciation", "amortisation", "amortization", "audit", "auditor", "gst", "vat", "tax",
+                   "revenue", "expense", "expenses", "p&l", "balance sheet", "payable", "receivable", "journal",
+                   "payroll", "cash flow", "fiscal", "write-off", "provision", "month-end", "closing", "iras",
+                   "ebitda", "budget", "forecast", "accounts", "finance", "bookkeeping", "xero", "quickbooks"],
+}
+_HINT_RE = {k: re.compile(r"(?<![\w&-])(" + "|".join(re.escape(w) for w in ws) + r")(?![\w&-])", re.I)
+            for k, ws in TOPIC_HINTS.items()}
+
+
+def detect_topic(text: str, current: str = "general") -> str:
+    """Topic of the recent conversation, from keyword counts. Needs 3 hits and a clear lead to switch,
+    so one stray word ("budget" in an IT meeting) does not flip the translation style."""
+    scores = {k: len(r.findall(text)) for k, r in _HINT_RE.items()}
+    best = max(scores, key=scores.get)
+    others = max([v for k, v in scores.items() if k != best] or [0])
+    if scores[best] >= 3 and scores[best] >= 2 * others:
+        return best
+    if current in scores and scores[current] >= 1:
+        return current  # keep the current topic while it is still being talked about
+    return "general" if max(scores.values()) == 0 else current
+
+
+def resolve_topic(topic: str) -> str:
+    return topic if topic in TOPICS else DEFAULT_TOPIC
 
 
 def meeting_prompt(topic: str) -> str:
-    t = TOPICS.get(topic) or TOPICS[DEFAULT_TOPIC]
-    return MEETING_PROMPT.replace("{topic}", t["prompt"])
+    return MEETING_PROMPT.replace("{topic}", TOPICS[resolve_topic(topic)]["prompt"])
 
 
 def topic_keep_terms(topic: str) -> list:
-    t = TOPICS.get(topic) or TOPICS[DEFAULT_TOPIC]
+    t = TOPICS[resolve_topic(topic)]
     return IT_TERMS if t["keep"] is None else t["keep"]
+
+
+def topic_keyterms(topic: str) -> list:
+    """Words Deepgram should listen for. Auto: those of every topic (the topic is not known yet)."""
+    if topic == AUTO:
+        return [w for t in TOPICS.values() for w in t["keyterms"]]
+    return TOPICS[resolve_topic(topic)]["keyterms"]
 
 
 SYSTEM_PROMPT = meeting_prompt(DEFAULT_TOPIC)  # kept for older callers (Groq LLM translator)

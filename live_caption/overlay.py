@@ -162,21 +162,25 @@ class Overlay:
 
     def _mode_label(self):
         from .app import MODES
-        from .translate import DEFAULT_TOPIC, TOPICS
+        from .translate import DEFAULT_TOPIC, TOPIC_CHOICES
         mode = self.cfg.get("mode", "meeting")
         label = MODES.get(mode, MODES["meeting"])["label"]
         if mode == "meeting":
-            label += " · " + (TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["label"]
+            topic = self.cfg.get("topic", DEFAULT_TOPIC)
+            if topic == "auto":
+                label += f" · Tự động: {TOPIC_CHOICES.get(self.cfg.get('_topic_now', 'general'))}"
+            else:
+                label += " · " + TOPIC_CHOICES.get(topic, TOPIC_CHOICES[DEFAULT_TOPIC])
         return label
 
     def _cycle_topic(self):
-        """Ctrl+K: next meeting template (IT -> accounting -> general ...), from the next sentence."""
-        from .translate import DEFAULT_TOPIC, TOPICS
-        keys = list(TOPICS)
+        """Ctrl+K: next meeting template (auto -> general -> IT -> accounting ...), from the next sentence."""
+        from .translate import DEFAULT_TOPIC, TOPIC_CHOICES
+        keys = list(TOPIC_CHOICES)
         cur = self.cfg.get("topic", DEFAULT_TOPIC)
         self.cfg["topic"] = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else DEFAULT_TOPIC
         self._show_mode()
-        self._status_text = (f"Chủ đề: {TOPICS[self.cfg['topic']]['label']} · áp dụng từ câu tiếp theo", "#7fb07f")
+        self._status_text = (f"Chủ đề: {TOPIC_CHOICES[self.cfg['topic']]} · áp dụng từ câu tiếp theo", "#7fb07f")
         self._update_hint()
 
     def _show_mode(self):
@@ -219,6 +223,8 @@ class Overlay:
         elif kind == "status":
             self._status_text = (text, THEME["status"])
             self._update_hint()
+            if text.startswith("Chủ đề tự nhận"):
+                self._show_mode()  # auto topic changed: update the title
         elif kind == "error":
             self._status_text = ("⚠ " + text, "#e0a040")
             self._update_hint()

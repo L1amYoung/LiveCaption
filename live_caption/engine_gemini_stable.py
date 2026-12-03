@@ -134,6 +134,7 @@ class GeminiStableEngine(GeminiLiveEngine):
         if isinstance(self.translator, GeminiTranslator):
             self.translator.profile = cfg.get("profile", "meeting")  # "game": dialogue style, 6 lines of context
         self._next_line = 0
+        self._topic_now = "general"  # detected topic when cfg["topic"] == "auto"
         self._turn_committed: list = []
         self._vi_cache: dict = {}  # sentence -> offline translation
         from concurrent.futures import ThreadPoolExecutor
@@ -502,8 +503,9 @@ class GeminiStableEngine(GeminiLiveEngine):
         import requests
         terms = [t.strip() for t in vocab.split(",") if t.strip()]
         if self.cfg.get("profile", "meeting") == "meeting":
-            from .translate import DEFAULT_TOPIC, TOPICS
-            terms += (TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["keyterms"]
+            from .translate import DEFAULT_TOPIC, topic_keyterms
+            terms += topic_keyterms(self._topic_now if self.cfg.get("topic") == "auto"
+                                    else self.cfg.get("topic", DEFAULT_TOPIC))
             terms += ["lah", "jialat", "can or not"]
         params = [("model", model), ("language", "en"), ("smart_format", "true"), ("punctuate", "true")]
         params += [("keyterm", t) for t in terms[:50]]
@@ -717,9 +719,11 @@ class GeminiStableEngine(GeminiLiveEngine):
                 prof = self.cfg.get("profile", "meeting")
                 self.translator.profile = prof
                 self.translator.glossary = self.cfg.get("_vocab", {}).get(prof) or self.cfg.get("vocabulary", "")
-                self.translator.topic = self.cfg.get("topic", "it")
+            topic = self._current_topic(text)
+            if isinstance(self.translator, GeminiTranslator):
+                self.translator.topic = topic
             if self.fast is not None and hasattr(self.fast, "set_topic"):
-                self.fast.set_topic(self.cfg.get("topic", "it"), self.cfg.get("vocabulary", ""))
+                self.fast.set_topic(topic, self.cfg.get("vocabulary", ""))
             try:
                 vi = self.translator.translate(text, context=self.history)
             except Exception as e:
@@ -735,6 +739,20 @@ class GeminiStableEngine(GeminiLiveEngine):
                     self._show_line(m, "", True)  # their text is now inside `line`
             note = f" ({self.translator.last_error})" if used in ("google", "offline") else ""
             self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {used}{note}")
+
+    def _current_topic(self, text: str) -> str:
+        """Meeting template for this line. "auto": detected from the last few sentences."""
+        topic = self.cfg.get("topic", "it")
+        if topic != "auto":
+            return topic
+        from .translate import TOPIC_CHOICES, detect_topic
+        recent = " ".join(self.history[-8:] + [text])
+        new = detect_topic(recent, self._topic_now)
+        if new != self._topic_now:
+            self._topic_now = new
+            self.cfg["_topic_now"] = new  # the overlay shows it in the title
+            self.emit("status", f"Chủ đề tự nhận: {TOPIC_CHOICES[new]}")
+        return self._topic_now
 
     def _fast_partials(self):
         """Offline translation of the text being spoken, in frozen chunks.

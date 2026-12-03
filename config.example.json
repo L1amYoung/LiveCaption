@@ -40,5 +40,6 @@
   "game_vocabulary": "",
   "game_summarize": false,
   "caption_style": "fast",
-  "deepgram_api_key": ""
+  "deepgram_api_key": "",
+  "topic": "auto"
 }

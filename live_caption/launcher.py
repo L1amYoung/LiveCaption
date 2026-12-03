@@ -10,7 +10,9 @@ Everything is saved to config.json; keys are never printed.
 import json
 import os
 import shutil
+import sys
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
@@ -335,12 +337,12 @@ class Launcher:
         ttk.Button(row, text=MODES["game"]["label"], style="Big.Accent.TButton",
                    command=lambda: self._start("game")).grid(row=0, column=1, sticky="ew", padx=(6, 0))
         # Meeting template: how terms are translated (IT keeps "deploy", accounting says "trích trước"...).
-        from .translate import DEFAULT_TOPIC, TOPICS
+        from .translate import DEFAULT_TOPIC, TOPIC_CHOICES
         trow = ttk.Frame(box)
         trow.pack(fill="x", pady=(10, 0))
         ttk.Label(trow, text="Chủ đề họp:").pack(side="left")
-        self.topic = ttk.Combobox(trow, state="readonly", width=26, values=[t["label"] for t in TOPICS.values()])
-        self.topic.set((TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["label"])
+        self.topic = ttk.Combobox(trow, state="readonly", width=28, values=list(TOPIC_CHOICES.values()))
+        self.topic.set(TOPIC_CHOICES.get(self.cfg.get("topic", DEFAULT_TOPIC), TOPIC_CHOICES[DEFAULT_TOPIC]))
         self.topic.pack(side="left", padx=(8, 0))
         self.topic.bind("<<ComboboxSelected>>", lambda e: self._set_topic())
         ttk.Label(trow, text="(Ctrl+K đổi khi đang chạy)", style="Dim.TLabel").pack(side="left", padx=(8, 0))
@@ -388,8 +390,8 @@ class Launcher:
         self.status.configure(text="\n".join(lines))
 
     def _set_topic(self):
-        from .translate import TOPICS
-        key = next(k for k, t in TOPICS.items() if t["label"] == self.topic.get())
+        from .translate import TOPIC_CHOICES
+        key = next(k for k, label in TOPIC_CHOICES.items() if label == self.topic.get())
         c = load_cfg()
         c["topic"] = key
         save_cfg(c)
@@ -444,14 +446,40 @@ class Launcher:
         return self.choice
 
 
+LOG = ROOT / "logs" / "live-caption.log"
+
+
+def _log_to_file():
+    """Started with pythonw (no console window): send prints and errors to logs/live-caption.log."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return  # started from a console: keep printing there
+    LOG.parent.mkdir(exist_ok=True)
+    if LOG.exists() and LOG.stat().st_size > 2_000_000:
+        LOG.replace(LOG.with_suffix(".old.log"))
+    f = open(LOG, "a", encoding="utf-8", buffering=1)
+    f.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} start\n")
+    sys.stdout = sys.stderr = f
+
+
 def main():
-    while True:
-        mode = Launcher().run()
-        if not mode:
-            return
-        from .app import main as run_app
-        run_app(["--mode", mode])
-        # back to the start window after the meeting ends (Esc)
+    _log_to_file()
+    try:
+        while True:
+            mode = Launcher().run()
+            if not mode:
+                return
+            from .app import main as run_app
+            run_app(["--mode", mode])
+            # back to the start window after the meeting ends (Esc)
+    except SystemExit:
+        raise
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        from tkinter import messagebox
+        r = tk.Tk(); r.withdraw()
+        messagebox.showerror("Live Caption", f"App gặp lỗi và phải dừng. Chi tiết trong:\n{LOG}")
+        raise
 
 
 if __name__ == "__main__":

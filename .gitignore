@@ -6,3 +6,4 @@ models/
 *.pcm
 *.wav
 .recording_*
+logs/

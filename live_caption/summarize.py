@@ -11,8 +11,6 @@ from pathlib import Path
 
 import requests
 
-from .translate import ROUTER_URL, router_chat
-
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 PROMPT = """You are the note-taker for a Vietnamese IT professional who just had an English call,
@@ -54,21 +52,8 @@ def summarize_text(cfg: dict, english: str) -> str:
     vocab = f"Names and terms that may appear: {cfg['vocabulary']}\n" if cfg.get("vocabulary") else ""
     prompt = PROMPT.format(vocab=vocab, transcript=english)
     errors = []
-    # 9router first when set up (Google AI Plus via Antigravity, ag/gemini-4-hydrogen: ~14 s,
-    # good minutes, does not use the Gemini key's free quota of 20 summaries/day).
-    if cfg.get("router_api_key") and cfg.get("router_summary_model"):
-        model = cfg["router_summary_model"]
-        try:
-            out = router_chat(cfg.get("router_base_url", ROUTER_URL), cfg["router_api_key"], model,
-                              [{"role": "user", "content": prompt}], timeout=180)
-            if out:
-                return out
-            errors.append(f"router {model}: empty answer")
-        except Exception as e:
-            code = getattr(getattr(e, "response", None), "status_code", None)
-            errors.append(f"router {model}: {f'HTTP {code}' if code else type(e).__name__}")
     if not cfg.get("gemini_api_key"):
-        raise RuntimeError("All summary models failed: " + "; ".join(errors))
+        raise RuntimeError("Missing gemini_api_key")
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.2}}
     first = cfg.get("gemini_summary_model", FALLBACK_MODELS[0])
     models = [first] + [m for m in FALLBACK_MODELS if m != first]

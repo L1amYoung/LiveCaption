@@ -3,10 +3,8 @@
 - gemini: stable Gemini text models with request budgets and hedged requests (default).
 - google: free public endpoint used by Google Translate web (no key, unofficial,
   may be rate limited). Fast, sentence by sentence, no context, weak on IT terms.
-- groq_llm: an LLM on Groq (free tier) with the last lines as context.
-  Falls back to google on any error.
+- offline (Argos): on this PC, shown first while Gemini works (see ArgosTranslator).
 """
-import json
 import re
 import threading
 import time
@@ -15,10 +13,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import requests
 
 GOOGLE_URL = "https://translate.googleapis.com/translate_a/single"
-GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-ROUTER_URL = "http://127.0.0.1:20128/v1"  # 9router on this PC (OpenAI-compatible)
-ROUTER_PREFIX = "router:"  # a model named "router:ag/gemini-4-hydrogen" goes through 9router
 HEDGE_S = 1.5     # ask the second model if the first one is silent this long
 GIVE_UP_S = 3.5   # then use Google so the captions keep flowing
 
@@ -125,9 +120,6 @@ def topic_keyterms(topic: str) -> list:
     return TOPICS[resolve_topic(topic)]["keyterms"]
 
 
-SYSTEM_PROMPT = meeting_prompt(DEFAULT_TOPIC)  # kept for older callers (Groq LLM translator)
-
-
 GAME_PROMPT = (
     "You translate live English dialogue from a video game (cutscenes, characters talking, combat callouts) "
     "into Vietnamese subtitles, like a good Vietnamese fan-subtitle team. "
@@ -141,7 +133,7 @@ GAME_PROMPT = (
     "Output only the Vietnamese translation of the NEW text, nothing else."
 )
 # profile -> (system prompt, how many previous lines to show as context)
-PROFILES = {"meeting": (SYSTEM_PROMPT, 3), "game": (GAME_PROMPT, 6)}
+PROFILES = {"meeting": (meeting_prompt(DEFAULT_TOPIC), 3), "game": (GAME_PROMPT, 6)}
 
 
 def build_user_prompt(text: str, context=None, glossary: str = "", n_context: int = 3) -> str:
@@ -151,25 +143,6 @@ def build_user_prompt(text: str, context=None, glossary: str = "", n_context: in
     if context:
         user += "Previous lines (context only, do not translate):\n" + "\n".join(context[-n_context:]) + "\n"
     return user + f"NEW text:\n{text}"
-
-
-def router_chat(base_url, api_key, model, messages, timeout=15, temperature=0.2) -> str:
-    """One chat completion through 9router. It may answer as SSE even with stream=false,
-    so both shapes are read. Raises on HTTP errors; returns "" for an empty answer."""
-    r = requests.post(base_url.rstrip("/") + "/chat/completions",
-                      headers={"Authorization": f"Bearer {api_key}"},
-                      json={"model": model, "messages": messages, "temperature": temperature, "stream": False},
-                      timeout=timeout)
-    r.raise_for_status()
-    raw = r.content.decode("utf-8", "replace")
-    if raw.lstrip().startswith("data:"):
-        out = []
-        for line in raw.splitlines():
-            if line.startswith("data:") and "[DONE]" not in line:
-                for c in json.loads(line[5:]).get("choices", []):
-                    out.append((c.get("delta") or {}).get("content") or "")
-        return "".join(out).strip()
-    return (json.loads(raw)["choices"][0]["message"].get("content") or "").strip()
 
 
 class GoogleTranslator:
@@ -185,33 +158,6 @@ class GoogleTranslator:
         return "".join(part[0] for part in data[0] if part and part[0])
 
 
-class GroqLLMTranslator:
-    def __init__(self, api_key, model, glossary="", target="vi"):
-        self.api_key, self.model, self.glossary = api_key, model, glossary
-        self.fallback = GoogleTranslator(target=target)
-        self.session = requests.Session()
-
-    def translate(self, text: str, context=None) -> str:
-        try:
-            r = self.session.post(
-                GROQ_CHAT_URL,
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={
-                    "model": self.model,
-                    "temperature": 0.2,
-                    "messages": [
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": build_user_prompt(text, context, self.glossary)},
-                    ],
-                },
-                timeout=10,
-            )
-            r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"].strip()
-        except Exception:
-            return self.fallback.translate(text)
-
-
 class GeminiTranslator:
     """Stable Gemini text models (default gemini-3.5-flash-lite, ~0.5-1 s per sentence).
 
@@ -223,12 +169,8 @@ class GeminiTranslator:
       Google free is used (weak on IT terms: "staging" -> "dàn dựng").
     """
 
-    def __init__(self, api_key, models, glossary="", target="vi", rpm=14, fallback=None,
-                 router_url=ROUTER_URL, router_key=""):
-        # "router:..." models need a 9router key; without one they are dropped.
-        models = [m for m in models if not m.startswith(ROUTER_PREFIX) or router_key]
+    def __init__(self, api_key, models, glossary="", target="vi", rpm=14, fallback=None):
         self.api_key, self.models, self.glossary = api_key, models, glossary
-        self.router_url, self.router_key = router_url, router_key
         self.rpm = rpm
         self.fallback = fallback or GoogleTranslator(target=target)
         self.fallback_name = "offline" if fallback is not None else "google"
@@ -269,8 +211,6 @@ class GeminiTranslator:
         """One request. Returns the translation, or None (and records why)."""
         with self._lock:
             self._sent[model].append(time.time())
-        if model.startswith(ROUTER_PREFIX):
-            return self._call_router(model, body)
         try:
             r = requests.post(GEMINI_URL.format(model=model), headers={"x-goog-api-key": self.api_key},
                               json=body, timeout=15)
@@ -284,28 +224,6 @@ class GeminiTranslator:
                 self.last_error = f"{model}: HTTP {r.status_code}"
                 if r.status_code == 429:
                     self._rest(model, r)
-        except (requests.RequestException, KeyError, IndexError, ValueError) as e:
-            self.last_error = f"{model}: {type(e).__name__}"
-        return None
-
-    def _call_router(self, model, body):
-        """Same request through 9router (Google AI Plus via Antigravity). Measured 02/12/2026 with
-        ag/gemini-4-hydrogen: good Vietnamese but 4-18 s per sentence (median 6.8 s), so it is
-        meant as the last model in the list, used when the Gemini key is out of quota."""
-        messages = [{"role": "system", "content": body["systemInstruction"]["parts"][0]["text"]},
-                    {"role": "user", "content": body["contents"][0]["parts"][0]["text"]}]
-        try:
-            out = router_chat(self.router_url, self.router_key, model[len(ROUTER_PREFIX):], messages,
-                              timeout=20, temperature=body["generationConfig"]["temperature"])
-            if out:
-                return out
-            self.last_error = f"{model}: empty answer"
-        except requests.HTTPError as e:
-            code = e.response.status_code
-            self.last_error = f"{model}: HTTP {code}"
-            if code in (429, 503):  # 9router locks a model for ~2 min after an upstream error
-                with self._lock:
-                    self._rest_until[model] = time.time() + 120
         except (requests.RequestException, KeyError, IndexError, ValueError) as e:
             self.last_error = f"{model}: {type(e).__name__}"
         return None
@@ -451,10 +369,5 @@ def make_translator(cfg) -> object:
     if kind == "gemini" and cfg.get("gemini_api_key"):
         models = cfg.get("gemini_translate_models", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
         return GeminiTranslator(cfg["gemini_api_key"], models, cfg.get("vocabulary", ""),
-                                cfg.get("target_language", "vi"), rpm=int(cfg.get("gemini_rpm", 14)),
-                                router_url=cfg.get("router_base_url", ROUTER_URL),
-                                router_key=cfg.get("router_api_key", ""))
-    if kind == "groq_llm" and cfg.get("groq_api_key"):
-        return GroqLLMTranslator(cfg["groq_api_key"], cfg.get("groq_llm_model", "llama-3.3-70b-versatile"),
-                                 cfg.get("vocabulary", ""), cfg.get("target_language", "vi"))
+                                cfg.get("target_language", "vi"), rpm=int(cfg.get("gemini_rpm", 14)))
     return GoogleTranslator(target=cfg.get("target_language", "vi"))

@@ -167,7 +167,7 @@ class Settings(tk.Toplevel):
         f = ttk.Frame(body)
         self.model_status = ttk.Label(f, style="Dim.TLabel", wraplength=380)
         self.model_status.pack(side="left")
-        self.model_btn = ttk.Button(f, text="⬇ Tải (~400 MB)", command=self._download_models)
+        self.model_btn = ttk.Button(f, text="⬇ Tải (~150 MB)", command=self._download_models)
         if missing() or packages_missing():
             self.model_status.configure(text="Model offline: chưa tải. Không tải thì chỉ dịch bằng Gemini.")
             self.model_btn.pack(side="left", padx=(8, 0))
@@ -350,9 +350,9 @@ class Launcher:
         tools.pack(fill="x", pady=(14, 0))
         ttk.Button(tools, text="⚙  Cài đặt", command=self._settings).pack(side="left")
         ttk.Button(tools, text="📂  Transcript", command=self._open_transcripts).pack(side="left", padx=8)
-        # Offline models are not in git (~400 MB): offer a one-click download when missing.
+        # Offline models are not in git (~150 MB after download): offer a one-click download when missing.
         self.offer = ttk.Frame(box)
-        ttk.Label(self.offer, text="Chưa có model offline (~400 MB). Có model thì bản dịch đầu hiện nhanh hơn ~1 s "
+        ttk.Label(self.offer, text="Chưa có model offline (~150 MB). Có model thì bản dịch đầu hiện nhanh hơn ~1 s "
                   "và dùng được engine offline; không có thì dịch hoàn toàn bằng Gemini.",
                   style="Dim.TLabel", wraplength=480, justify="left").pack(anchor="w")
         btns = ttk.Frame(self.offer)

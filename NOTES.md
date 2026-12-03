@@ -269,6 +269,19 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   2. Nếu ổn định ≥98.5% thì đặt 3 làm mặc định.
   3. Bật billing sẽ hết vấn đề quota.
 
+## UI, template, dọn dẹp (03/12 chiều)
+- Repo riêng: `D:\LiveCaption` → github.com/L1amYoung/LiveCaption (`config.json`, `models/`, `transcripts/`, `logs/` không lên git).
+- Launcher + Cài đặt (sv-ttk): key có nút Kiểm tra; trạng thái model offline (tải hoặc "Không tải, dùng Gemini");
+  Xuất/Nhập cài đặt để chuyển máy. Chạy bằng `pythonw` (không có cmd), log ở `logs/live-caption.log`; shortcut Desktop qua `make_shortcut.ps1`.
+- Độ đậm nền tối thiểu 0.85 (người dùng bị lưu 0.6 do lỗi slider → chữ phía sau xuyên qua, khó đọc).
+- Chủ đề họp (`TOPICS` trong translate.py): IT / Kế toán / Thông thường / Tự động (đếm từ khoá ~8 câu, cần ≥3 hit).
+  Test Gemini: Kế toán dịch "accrual" = trích trước, "bank reconciliation" = đối chiếu ngân hàng; Thông thường dịch "hotfix" = bản sửa lỗi nóng.
+- Dọn: bỏ Groq, Soniox, 9router, engine Gemini Live preview, engine local (faster-whisper), `legacy/`, `run_game.bat`, `run_meeting.bat`,
+  model Whisper base/small (605 MB), bản fp32 của sherpa (265 MB). `models/` từ ~1 GB còn 144 MB. Smoke test sau khi dọn: chạy bình thường.
+- "Đơ đơ" (người dùng): overlay xoá và vẽ lại toàn bộ box (tới 30k ký tự) mỗi 40 ms, càng họp lâu càng nặng; dòng bản dịch
+  offline bị thay bằng bản Gemini nhảy cả dòng. Sửa: vẽ lại chỉ phần khác nhau (danh sách từ), từ mới/đổi được gõ dần
+  (1 từ/tick, dài thì ~6 tick), đoạn tối đa ~320 ký tự (Tk wrap lại cả đoạn mỗi lần đổi: 150 câu liền một đoạn mất >60 s để vẽ), lịch sử trên màn hình 20k ký tự. Đo: 16–25 ms/tick (cũ: 40 ms, và tệ dần theo độ dài đoạn).
+
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.
 2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.

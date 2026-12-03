@@ -1,7 +1,8 @@
 """Live Caption EN -> VI for meetings.
 
+    python -m live_caption.launcher        # start window (run.bat / desktop shortcut)
     python -m live_caption                 # engine from config.json
-    python -m live_caption --engine soniox
+    python -m live_caption --engine gemini-stable
     python -m live_caption --mic           # caption your microphone instead (testing)
     python -m live_caption --list-devices
     python -m live_caption --test-audio    # show input level for 10 s
@@ -25,8 +26,7 @@ def load_config(path: Path) -> dict:
     if path.exists():
         cfg = json.loads(path.read_text(encoding="utf-8"))
     # Env vars win over the file, so keys need not be stored on disk.
-    for key, env in (("groq_api_key", "GROQ_API_KEY"), ("soniox_api_key", "SONIOX_API_KEY"),
-                     ("gemini_api_key", "GEMINI_API_KEY"), ("router_api_key", "ROUTER_API_KEY")):
+    for key, env in (("deepgram_api_key", "DEEPGRAM_API_KEY"), ("gemini_api_key", "GEMINI_API_KEY")):
         if os.environ.get(env):
             cfg[key] = os.environ[env]
     return cfg
@@ -127,7 +127,6 @@ ENGINES = {
     "deepgram": "Deepgram nova-3 (khuyên dùng: chính xác nhất, 99% trong test)",
     "gemini-stable": "Gemini transcribe-live (nhanh hơn ~0.2 s, kém chính xác hơn)",
     "offline": "Offline trên máy (không gửi dữ liệu, chất lượng thấp)",
-    "gemini": "Gemini Live Translate (preview)",
 }
 
 
@@ -138,9 +137,6 @@ def make_engine(name, cfg, audio_q, emit, translator):
     if name == "offline":
         from .engine_offline import OfflineEngine
         return OfflineEngine(cfg, audio_q, emit)
-    if name == "gemini":
-        from .engine_gemini import GeminiLiveEngine
-        return GeminiLiveEngine(cfg, audio_q, emit)
     from .engine_gemini_stable import GeminiStableEngine
     return GeminiStableEngine(cfg, audio_q, emit, translator)
 
@@ -164,8 +160,8 @@ def main(argv=None):
     if args.summarize:
         from .summarize import summarize_file
         cfg = load_config(Path(args.config))
-        if not (cfg.get("gemini_api_key") or cfg.get("router_api_key")):
-            sys.exit("Missing gemini_api_key (or router_api_key)")
+        if not cfg.get("gemini_api_key"):
+            sys.exit("Missing gemini_api_key")
         print("Summary saved:", summarize_file(cfg, Path(args.summarize)))
         return
 
@@ -218,7 +214,7 @@ def main(argv=None):
                         rec.unlink()  # do not keep the meeting audio
                     except Exception as e:
                         print("Accurate transcript failed (recording kept at", rec, "):", e)
-                if cfg.get("summarize_on_exit") and (cfg.get("gemini_api_key") or cfg.get("router_api_key")):
+                if cfg.get("summarize_on_exit") and cfg.get("gemini_api_key"):
                     from .summarize import summarize_file
                     try:
                         print("Summary saved:", summarize_file(cfg, src))

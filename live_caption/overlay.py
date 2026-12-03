@@ -10,6 +10,7 @@ Shortcuts: Ctrl+= / Ctrl+- font size · Ctrl+E show/hide English · Ctrl+T pin o
 · Esc or closing the window quits (transcript is saved).
 """
 import queue
+import re
 import time
 import tkinter as tk
 
@@ -33,7 +34,9 @@ class Overlay:
         self.vi_lines: dict = {}       # line id -> [time first seen, text]
         self._vi_auto = 10 ** 9        # ids for engines that send plain "vi_final" text
         self.state = {"en_partial": "", "vi_partial": "", "vi_tail": ""}
-        self.shown = {"en_partial": "", "vi_partial": ""}  # what the typewriter has revealed so far
+        self._vi_min_id = -1           # older line ids were dropped from the screen (history cap)
+        self._last_heard = 0.0         # last time English text moved (partial or final)
+        self._en_break = self._vi_break = False  # a silence happened: the next line starts a paragraph
         self.dirty = True
         self.vi_size = int(cfg.get("font_size", 20))
         self.show_en = bool(cfg.get("show_english", True))
@@ -64,6 +67,8 @@ class Overlay:
         self.rule = tk.Frame(r, height=1, bg=THEME["rule"])
         self.vi = self._text(self._vi_font(), THEME["vi"], height=6, live=THEME["vi_live"])
         self.follow = {self.en: True, self.vi: True}  # False while the user scrolls back
+        self._screen = {self.en: [], self.vi: []}  # words now drawn in each box: [(text, tag)]
+        self._target = {self.en: [], self.vi: []}  # words that should be drawn
         self._status_text = None
         self._pack()
         r.bind("<End>", lambda e: self._follow_again())
@@ -194,24 +199,38 @@ class Overlay:
         self.dirty = True
 
     # ---------------------------------------------------------------- events
+    def _heard(self, now):
+        """English text moved. A silence longer than `paragraph_gap_s` before it starts a new paragraph
+        in both boxes. (Before, the gap between two finished sentences was used, so any sentence longer
+        than the gap started a new line: the text broke after every sentence.)"""
+        if self._last_heard and now - self._last_heard > self.para_gap:
+            self._en_break = self._vi_break = True
+        self._last_heard = now
+
     def _on_event(self, kind, text, now):
         if kind == "en_final":
             piece = text.strip()
             if piece:
-                self.en_lines.append([now, piece])
-            elif text.endswith("\n") and self.en_lines:
-                self.en_lines[-1][0] = now - self.para_gap - 1  # explicit end of turn: next text starts a paragraph
-        elif kind == "vi_final":  # engines without line ids (offline, gemini preview, groq, ...)
+                self._heard(now)
+                self.en_lines.append([self._en_break, piece])
+                self._en_break = False
+            elif text.endswith("\n"):
+                self._en_break = self._vi_break = True  # explicit end of turn: next text starts a paragraph
+        elif kind == "vi_final":  # engines without line ids (offline)
             piece = text.strip()
             if piece:
                 self._vi_auto += 1
-                self.vi_lines[self._vi_auto] = [now, piece]
+                self.vi_lines[self._vi_auto] = [self._vi_break, piece]
+                self._vi_break = False
         elif kind == "vi_line":
             line_id, line_text = text
+            if line_id <= self._vi_min_id:
+                return  # a late fix of a line that is no longer on screen
             if line_id in self.vi_lines:
                 self.vi_lines[line_id][1] = line_text  # better translation of the same line: same place
             else:
-                self.vi_lines[line_id] = [now, line_text]
+                self.vi_lines[line_id] = [self._vi_break, line_text]
+                self._vi_break = False
         elif kind == "en_fix":  # (old, new): the second listening pass corrected a line
             old, new = text[0].strip(), text[1].strip()
             for line in reversed(self.en_lines):
@@ -219,6 +238,8 @@ class Overlay:
                     line[1] = line[1].replace(old, new)
                     break
         elif kind in ("en_partial", "vi_partial", "vi_tail"):
+            if kind == "en_partial" and text.strip():
+                self._heard(now)
             self.state[kind] = text
         elif kind == "status":
             self._status_text = (text, THEME["status"])
@@ -232,19 +253,26 @@ class Overlay:
             return
         self.dirty = True
 
+    PARA_MAX = 320  # characters; see _flow
+
     def _flow(self, items) -> str:
-        """Join finished pieces into running text; new paragraph only after a pause."""
-        out, last_t = [], None
-        for t, text in items:
+        """Join finished pieces into running text; new paragraph after a pause, or after ~320 characters
+        at a sentence end. Tk re-wraps a whole paragraph on every change, so one endless paragraph (a talk
+        or podcast with no pauses) made each update slower as the meeting went on (03/12/2026: 150
+        sentences took >60 s to draw)."""
+        out, para = [], 0
+        for brk, text in items:  # brk: a silence came before this piece
             if not text:
                 continue
-            if last_t is None:
+            if not out:
                 out.append(text)
-            elif t - last_t > self.para_gap:
+                para = len(text)
+            elif brk or (para > self.PARA_MAX and out[-1].rstrip()[-1:] in ".?!…。"):
                 out.append("\n" + text)
+                para = len(text)
             else:
                 out.append(" " + text)
-            last_t = t
+                para += len(text) + 1
         return "".join(out)
 
     def _poll(self):
@@ -255,61 +283,89 @@ class Overlay:
                 self._on_event(kind, text, now)
         except queue.Empty:
             pass
-        # Typewriter: words of the live (partial) text are revealed one by one instead of
-        # jumping in 2-7 word chunks every 0.5 s (the speech server's update rhythm).
-        for key in ("en_partial", "vi_partial"):
-            shown = self._advance(self.shown[key], self.state[key])
-            if shown != self.shown[key]:
-                self.shown[key] = shown
-                self.dirty = True
         if self.dirty:
-            self._render(self.en, self._flow(self.en_lines), self.shown["en_partial"])
+            self._trim_history()
+            self._target[self.en] = self._tokens(self._flow(self.en_lines), self.state["en_partial"])
             vi = self._flow(v for _, v in sorted(self.vi_lines.items()))
-            self._render(self.vi, vi, self.shown["vi_partial"], self.state["vi_tail"])
+            self._target[self.vi] = self._tokens(vi, self.state["vi_partial"], self.state["vi_tail"])
             self.dirty = False
+        for w in (self.en, self.vi):
+            if self._screen[w] != self._target[w]:
+                self._step(w)
         self.root.after(TICK_MS, self._poll)
 
+    # Smooth drawing (03/12/2026, user: captions "đơ đơ", popping in). Before, every update deleted and
+    # re-inserted the whole box (up to 30k characters) every 40 ms: heavier as the meeting went on, and a
+    # replaced line (offline draft -> Gemini) jumped in at once. Now the screen keeps a word list; each tick
+    # only the words after the first difference are rewritten, and new or changed words are typed in
+    # (1 word per tick, or ~6 ticks to catch up on a long change).
+    HISTORY_CHARS = 20000  # ~25-30 min to scroll back (the full transcript is saved to file)
+
     @staticmethod
-    def _advance(shown: str, target: str) -> str:
-        """One typewriter step from `shown` towards `target` (word based)."""
-        if not target:
-            return ""
-        if shown == target:
-            return shown
-        s, t = shown.split(), target.split()
+    def _tokens(final, partial="", tail=""):
+        """Words with their leading space/newline, tagged: "" finished, "partial" live, "tail" may change."""
+        out = []
+        for text, tag in ((final, ""), (partial, "partial"), (tail, "tail")):
+            text = text.strip() if tag else text.lstrip()
+            for i, m in enumerate(re.finditer(r"\s*\S+", text)):
+                tok = m.group(0)
+                if i == 0 and out and not tok[:1].isspace():
+                    tok = " " + tok  # live words continue the same line
+                out.append((tok, tag))
+        return out
 
-        def key(w):  # punctuation/case fixes ("Okay" -> "Okay,") must not restart the reveal
-            return "".join(c for c in w.lower() if c.isalnum())
+    @staticmethod
+    def _norm(tok):  # punctuation/case fixes ("Okay" -> "Okay,") count as the same word
+        return "".join(c for c in tok.lower() if c.isalnum())
 
-        same = 0
-        while same < min(len(s), len(t)) and key(s[same]) == key(t[same]):
+    def _step(self, widget):
+        shown, target = self._screen[widget], self._target[widget]
+        n = min(len(shown), len(target))
+        same = 0  # words that stay exactly as they are (text and colour)
+        while same < n and shown[same] == target[same]:
             same += 1
-        if same < len(s) and same >= len(t) - 1:
-            return target  # the server corrected the last words: just show the correction
-        rest = len(t) - same
-        step = 1 if rest <= 6 else -(-rest // 6)  # small chunks: 1 word per tick; big: catch up in ~6 ticks
-        return " ".join(t[:same + step]) + (" " if same + step < len(t) else "")
-
-    def _render(self, widget, final, partial, tail="", keep=30000):
-        """Redraw a box: finished text, then the live words on the same line (not a new one).
-        Keeps ~30k characters so the meeting can be scrolled back; while the user is scrolled up,
-        the view stays where it is instead of jumping to the end."""
+        alike = same  # ...plus words that only changed colour or punctuation: rewritten, not re-typed
+        while alike < n and self._norm(shown[alike][0]) == self._norm(target[alike][0]):
+            alike += 1
+        rest = len(target) - alike
+        step = 1 if rest <= 6 else -(-rest // 6)
+        if alike < len(shown) and alike >= len(target) - 1:
+            step = rest  # a correction of the last word(s): show it at once
+        new = target[:alike + step]
         follow = self.follow.get(widget, True)
-        top = widget.index("@0,0")  # first visible character; stays valid as text only grows at the end
+        top = widget.index("@0,0")
         widget.configure(state="normal")
-        widget.delete("1.0", "end")
-        final = final[-keep:].lstrip()
-        widget.insert("end", final)
-        live = partial.strip()
-        if live:
-            widget.insert("end", (" " if final else "") + live, "partial")
-        if tail:
-            widget.insert("end", (" " if final or live else "") + tail.strip(), "tail")
+        offset = sum(len(t) for t, _ in shown[:same])
+        widget.delete(f"1.0 + {offset} chars", "end")
+        # One insert per run of same-colour words (one call per word took seconds on a long meeting).
+        run, run_tag = [], None
+        for tok, tag in new[same:]:
+            if run and tag != run_tag:
+                widget.insert("end", "".join(run), run_tag or ())
+                run = []
+            run.append(tok)
+            run_tag = tag
+        if run:
+            widget.insert("end", "".join(run), run_tag or ())
         if follow:
             widget.see("end")
         else:
             widget.yview(top)
         widget.configure(state="disabled")
+        self._screen[widget] = new
+
+    def _trim_history(self):
+        """Keep ~20k characters on screen (enough to scroll back a long meeting). Old lines are dropped
+        in one batch, so the box is redrawn from the top only rarely."""
+        if sum(len(t) for _, t in self.en_lines) > self.HISTORY_CHARS * 1.25:
+            while sum(len(t) for _, t in self.en_lines) > self.HISTORY_CHARS:
+                self.en_lines.pop(0)
+        if sum(len(v[1]) for v in self.vi_lines.values()) > self.HISTORY_CHARS * 1.25:
+            for k in sorted(self.vi_lines):
+                if sum(len(v[1]) for v in self.vi_lines.values()) <= self.HISTORY_CHARS:
+                    break
+                self._vi_min_id = max(self._vi_min_id, k)
+                del self.vi_lines[k]
 
     GEOMETRY_FILE = __import__("pathlib").Path(__file__).resolve().parent.parent / ".window_geometry"
 

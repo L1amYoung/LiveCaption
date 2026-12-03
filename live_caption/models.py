@@ -1,10 +1,10 @@
-"""Download the offline models (they are too big for git: ~400 MB).
+"""Download the offline models (not in git: ~400 MB to download, ~145 MB kept).
 
     python -m live_caption.models          # pip-install the offline packages + download what is missing
     (or the "Tải model offline" button in the start window; "Không tải, dùng Gemini" skips it)
 
 - Argos en->vi (~76 MB): instant Vietnamese draft shown before Gemini's translation.
-- sherpa-onnx streaming zipformer (~320 MB): speech recognition for the `offline` engine.
+- sherpa-onnx streaming zipformer (int8, ~70 MB kept): speech recognition for the `offline` engine.
 The app works without them (Deepgram/Gemini only); they make the first translation faster and
 allow fully offline captions.
 """
@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from pathlib import Path
 
 import requests
 
@@ -23,7 +22,7 @@ MODELS = [
     # (name, folder that proves it is installed, url, archive type, extract into)
     ("Argos dịch EN→VI (~76 MB)", "argos_en_vi/translate-en_vi-1_9",
      "https://argos-net.com/v1/translate-en_vi-1_9.argosmodel", "zip", "argos_en_vi"),
-    ("sherpa-onnx nghe tiếng Anh (~320 MB)", "sherpa-onnx-streaming-zipformer-en-2023-06-26",
+    ("sherpa-onnx nghe tiếng Anh (tải ~320 MB, giữ ~70 MB)", "sherpa-onnx-streaming-zipformer-en-2023-06-26",
      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
      "sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2", "tar", ""),
 ]
@@ -57,7 +56,23 @@ def download(progress=print):
             with tarfile.open(tmp, "r:bz2") as t:
                 t.extractall(dest, filter="data")
         tmp.unlink()
+    prune()
     progress("Đã có đủ model offline ✓")
+
+
+def prune():
+    """Delete files the app never loads: the offline engine uses only the int8 sherpa model
+    (the full-precision copies and sample wavs are ~265 MB)."""
+    import shutil
+    d = MODELS_DIR / "sherpa-onnx-streaming-zipformer-en-2023-06-26"
+    if not d.exists():
+        return
+    for f in d.glob("*.onnx"):
+        if ".int8." not in f.name:
+            f.unlink()
+    shutil.rmtree(d / "test_wavs", ignore_errors=True)
+    for f in d.glob("*.sh"):
+        f.unlink()
 
 
 def packages_missing() -> list:

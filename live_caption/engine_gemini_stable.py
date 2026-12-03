@@ -17,11 +17,10 @@ import queue
 import threading
 import time
 
-import websockets
 
 from .audio import AutoGain, rms
-from .engine_gemini import HOST, SILENCE_100MS, WS_PATH, GeminiLiveEngine
-from .translate import ROUTER_URL, GeminiTranslator
+from .engine_gemini import SILENCE_100MS, GeminiLiveEngine
+from .translate import GeminiTranslator
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -129,8 +128,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                 cfg["gemini_api_key"],
                 cfg.get("gemini_translate_models", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]),
                 cfg.get("vocabulary", ""), cfg.get("target_language", "vi"),
-                rpm=int(cfg.get("gemini_rpm", 14)), fallback=fast,
-                router_url=cfg.get("router_base_url", ROUTER_URL), router_key=cfg.get("router_api_key", ""))
+                rpm=int(cfg.get("gemini_rpm", 14)), fallback=fast)
         if isinstance(self.translator, GeminiTranslator):
             self.translator.profile = cfg.get("profile", "meeting")  # "game": dialogue style, 6 lines of context
         self._next_line = 0
@@ -520,26 +518,6 @@ class GeminiStableEngine(GeminiLiveEngine):
             pass
         return ""
 
-    def _groq_transcribe(self, wav: bytes, model: str, vocab: str, context) -> str:
-        """Whisper on Groq. Whisper's `prompt` steers spelling (names, Singlish) and continues the
-        previous text; `language=en` stops it switching language on songs or accents."""
-        import requests
-        prompt = (vocab + ". " if vocab else "") + " ".join(context or [])
-        if self.cfg.get("profile", "meeting") == "meeting":
-            prompt = "Okay lah, can or not? Wah, quite jialat. " + prompt
-        try:
-            r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
-                              headers={"Authorization": f"Bearer {self.cfg['groq_api_key']}"},
-                              files={"file": ("turn.wav", wav, "audio/wav")},
-                              data={"model": model, "language": "en", "temperature": "0",
-                                    "response_format": "json", "prompt": prompt[-800:]},
-                              timeout=15)
-            if r.ok:
-                return self._clean(r.json().get("text", "").strip()) or ""
-        except Exception:
-            pass
-        return ""
-
     def _listen_again(self, pcm: bytes, context) -> str:
         import io
         import wave as wavemod
@@ -562,8 +540,7 @@ class GeminiStableEngine(GeminiLiveEngine):
         # gemini-flash-lite-latest first: it has its own free-tier quota, so the second pass does not
         # compete with the translations (sharing 3.1-flash-lite, 24 of 33 turns hit the 15/min limit).
         models = self.cfg.get("second_pass_models",
-                              ["deepgram:nova-3", "groq:whisper-large-v3-turbo", "gemini-3.1-flash-lite",
-                               "gemini-flash-lite-latest"])
+                              ["deepgram:nova-3", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"])
         for model in models:
             if model.startswith("deepgram:"):
                 # Deepgram nova-3 (pre-recorded): whole-clip tests 99.2-99.4% on the scripted meetings,
@@ -571,15 +548,6 @@ class GeminiStableEngine(GeminiLiveEngine):
                 if not self.cfg.get("deepgram_api_key"):
                     continue
                 out = self._deepgram_transcribe(buf.getvalue(), model[9:], vocab)
-                if out:
-                    return out
-                continue
-            if model.startswith("groq:"):
-                # Groq Whisper: its own free quota (2,000 requests / 8 h of audio a day), ~0.5 s per turn,
-                # so it never competes with the Gemini translations. Used only when a Groq key is set.
-                if not self.cfg.get("groq_api_key"):
-                    continue
-                out = self._groq_transcribe(buf.getvalue(), model[5:], vocab, context)
                 if out:
                     return out
                 continue

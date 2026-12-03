@@ -115,6 +115,7 @@ def _words(text: str) -> list:
 
 
 class GeminiStableEngine(GeminiLiveEngine):
+    LABEL = "Gemini"
     def __init__(self, cfg, audio_q: queue.Queue, emit, translator=None, fast=None):
         super().__init__(cfg, audio_q, emit)
         self.model = cfg.get("gemini_stt_model", "gemini-3.5-transcribe-live")
@@ -728,7 +729,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                 for m in merged:
                     self._show_line(m, "", True)  # their text is now inside `line`
             note = f" ({self.translator.last_error})" if used in ("google", "offline") else ""
-            self.emit("status", f"Gemini stable · {self.model} + {used}{note}")
+            self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {used}{note}")
 
     def _fast_partials(self):
         """Offline translation of the text being spoken, in frozen chunks.

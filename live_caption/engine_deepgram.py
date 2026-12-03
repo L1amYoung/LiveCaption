@@ -20,6 +20,7 @@ DG_WS = "wss://api.deepgram.com/v1/listen"
 
 
 class DeepgramEngine(GeminiStableEngine):
+    LABEL = "Deepgram"
     def __init__(self, cfg, audio_q, emit, translator=None):
         super().__init__(cfg, audio_q, emit, translator)
         self.model = cfg.get("deepgram_live_model", "nova-3")

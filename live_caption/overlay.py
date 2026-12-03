@@ -15,7 +15,7 @@ import tkinter as tk
 
 TICK_MS = 40  # screen refresh; the typewriter reveals about one word per tick
 THEME = {
-    "bg": "#0f1216", "rule": "#232a33", "status": "#66717e",
+    "bg": "#0f1216", "rule": "#3a4654", "status": "#66717e",
     "en": "#a9b3bf", "en_live": "#7d9bbd",
     "vi": "#f3f5f8", "vi_live": "#9cc3ee", "vi_tail": "#64809e",
 }
@@ -42,7 +42,9 @@ class Overlay:
         r = self.root = tk.Tk()
         r.configure(bg=THEME["bg"])
         r.attributes("-topmost", True)
-        r.attributes("-alpha", float(cfg.get("opacity", 0.96)))
+        # Below ~0.85 the windows behind show through the letters and the captions become hard to
+        # read (user report 03/12/2026 at 0.6), so the opacity is clamped.
+        r.attributes("-alpha", max(0.85, min(1.0, float(cfg.get("opacity", 0.97)))))
         # Big enough to read back several sentences (users found 2-3 lines hard to follow).
         # The last size/position is remembered between runs.
         saved = self._load_geometry()
@@ -89,8 +91,8 @@ class Overlay:
         for wdg in (self.en, self.rule, self.vi):
             wdg.pack_forget()
         if self.show_en:
-            self.en.pack(fill="x", padx=16, pady=(0, 4))
-            self.rule.pack(fill="x", padx=16, pady=(0, 4))
+            self.en.pack(fill="x", padx=16, pady=(0, 8))
+            self.rule.pack(fill="x", padx=16, pady=(0, 10))
         self.vi.pack(fill="both", expand=True, padx=16, pady=(0, 10))
 
     def _text(self, font, fg, height, live):

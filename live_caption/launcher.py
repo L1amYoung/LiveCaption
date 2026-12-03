@@ -176,10 +176,10 @@ class Settings(tk.Toplevel):
         section("🖥 Hiển thị")
         self.font = tk.IntVar(value=int(cfg.get("font_size", 20)))
         field("Cỡ chữ tiếng Việt", ttk.Spinbox(body, from_=12, to=40, textvariable=self.font, width=6))
-        self.opacity = tk.DoubleVar(self, value=float(cfg.get("opacity", 0.96)))
+        self.opacity = tk.DoubleVar(self, value=max(0.85, float(cfg.get("opacity", 0.97))))
         f = ttk.Frame(body)
         pct = ttk.Label(f, width=5, anchor="e")
-        scale = ttk.Scale(f, from_=0.6, to=1.0, variable=self.opacity,
+        scale = ttk.Scale(f, from_=0.85, to=1.0, variable=self.opacity,
                           command=lambda v: pct.configure(text=f"{float(v):.0%}"))
         scale.pack(side="left", fill="x", expand=True)
         pct.pack(side="left", padx=(8, 0))

@@ -502,6 +502,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         import requests
         terms = [t.strip() for t in vocab.split(",") if t.strip()]
         if self.cfg.get("profile", "meeting") == "meeting":
+            from .translate import DEFAULT_TOPIC, TOPICS
+            terms += (TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["keyterms"]
             terms += ["lah", "jialat", "can or not"]
         params = [("model", model), ("language", "en"), ("smart_format", "true"), ("punctuate", "true")]
         params += [("keyterm", t) for t in terms[:50]]
@@ -715,6 +717,9 @@ class GeminiStableEngine(GeminiLiveEngine):
                 prof = self.cfg.get("profile", "meeting")
                 self.translator.profile = prof
                 self.translator.glossary = self.cfg.get("_vocab", {}).get(prof) or self.cfg.get("vocabulary", "")
+                self.translator.topic = self.cfg.get("topic", "it")
+            if self.fast is not None and hasattr(self.fast, "set_topic"):
+                self.fast.set_topic(self.cfg.get("topic", "it"), self.cfg.get("vocabulary", ""))
             try:
                 vi = self.translator.translate(text, context=self.history)
             except Exception as e:

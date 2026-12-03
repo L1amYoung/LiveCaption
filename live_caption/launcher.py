@@ -334,6 +334,16 @@ class Launcher:
                    command=lambda: self._start("meeting")).grid(row=0, column=0, sticky="ew", padx=(0, 6))
         ttk.Button(row, text=MODES["game"]["label"], style="Big.Accent.TButton",
                    command=lambda: self._start("game")).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        # Meeting template: how terms are translated (IT keeps "deploy", accounting says "trích trước"...).
+        from .translate import DEFAULT_TOPIC, TOPICS
+        trow = ttk.Frame(box)
+        trow.pack(fill="x", pady=(10, 0))
+        ttk.Label(trow, text="Chủ đề họp:").pack(side="left")
+        self.topic = ttk.Combobox(trow, state="readonly", width=26, values=[t["label"] for t in TOPICS.values()])
+        self.topic.set((TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["label"])
+        self.topic.pack(side="left", padx=(8, 0))
+        self.topic.bind("<<ComboboxSelected>>", lambda e: self._set_topic())
+        ttk.Label(trow, text="(Ctrl+K đổi khi đang chạy)", style="Dim.TLabel").pack(side="left", padx=(8, 0))
         tools = ttk.Frame(box)
         tools.pack(fill="x", pady=(14, 0))
         ttk.Button(tools, text="⚙  Cài đặt", command=self._settings).pack(side="left")
@@ -348,7 +358,7 @@ class Launcher:
         self.dl = ttk.Button(btns, text="⬇  Tải model offline", command=self._download_models)
         self.dl.pack(side="left")
         ttk.Button(btns, text="Không tải, dùng Gemini", command=self._skip_models).pack(side="left", padx=8)
-        self.hint = ttk.Label(box, text="Trong lúc chạy: Ctrl+G đổi Họp/Game · Ctrl +/− cỡ chữ · Ctrl+E ẩn tiếng Anh · Esc thoát",
+        self.hint = ttk.Label(box, text="Trong lúc chạy: Ctrl+G Họp/Game · Ctrl+K chủ đề · Ctrl +/− cỡ chữ · Ctrl+E ẩn tiếng Anh · Esc thoát",
                               style="Dim.TLabel", wraplength=460)
         self.hint.pack(anchor="w", pady=(18, 0))
         self._refresh()
@@ -376,6 +386,14 @@ class Launcher:
         else:
             self.offer.pack_forget()
         self.status.configure(text="\n".join(lines))
+
+    def _set_topic(self):
+        from .translate import TOPICS
+        key = next(k for k, t in TOPICS.items() if t["label"] == self.topic.get())
+        c = load_cfg()
+        c["topic"] = key
+        save_cfg(c)
+        self.cfg = c
 
     def _skip_models(self):
         c = load_cfg()

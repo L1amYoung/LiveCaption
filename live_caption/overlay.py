@@ -75,6 +75,7 @@ class Overlay:
         r.bind("<Control-l>", lambda e: self._clear())
         r.bind("<Control-m>", lambda e: self._cycle_style())
         r.bind("<Control-g>", lambda e: self._toggle_mode())
+        r.bind("<Control-k>", lambda e: self._cycle_topic())
         self._show_mode()
         r.bind("<Escape>", lambda e: self.close())
         r.protocol("WM_DELETE_WINDOW", self.close)
@@ -161,10 +162,25 @@ class Overlay:
 
     def _mode_label(self):
         from .app import MODES
-        return MODES.get(self.cfg.get("mode", "meeting"), MODES["meeting"])["label"]
+        from .translate import DEFAULT_TOPIC, TOPICS
+        mode = self.cfg.get("mode", "meeting")
+        label = MODES.get(mode, MODES["meeting"])["label"]
+        if mode == "meeting":
+            label += " · " + (TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC])["label"]
+        return label
+
+    def _cycle_topic(self):
+        """Ctrl+K: next meeting template (IT -> accounting -> general ...), from the next sentence."""
+        from .translate import DEFAULT_TOPIC, TOPICS
+        keys = list(TOPICS)
+        cur = self.cfg.get("topic", DEFAULT_TOPIC)
+        self.cfg["topic"] = keys[(keys.index(cur) + 1) % len(keys)] if cur in keys else DEFAULT_TOPIC
+        self._show_mode()
+        self._status_text = (f"Chủ đề: {TOPICS[self.cfg['topic']]['label']} · áp dụng từ câu tiếp theo", "#7fb07f")
+        self._update_hint()
 
     def _show_mode(self):
-        self.root.title(f"Live Caption EN → VI · {self._mode_label()}  (Ctrl+G đổi chế độ)")
+        self.root.title(f"Live Caption EN → VI · {self._mode_label()}  (Ctrl+G chế độ · Ctrl+K chủ đề)")
 
     def _clear(self):
         self.en_lines.clear()

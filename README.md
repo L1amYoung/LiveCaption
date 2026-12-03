@@ -33,6 +33,12 @@ Lấy API key cho engine bạn chọn, dán vào `config.json` hoặc đặt bi�
 | **groq** | https://console.groq.com/keys | Miễn phí, tối đa 8 giờ/ngày | Chữ hiện sau khi người nói ngừng 1–3 s |
 | **local** | Không cần key | Miễn phí, chạy offline | Máy i5-3330 trễ 3–12 s, sai vài từ, chỉ để dự phòng |
 
+**Chủ đề họp (template):** chọn ở màn hình chính hoặc bấm Ctrl+K khi đang chạy.
+- **IT / phần mềm:** giữ thuật ngữ IT tiếng Anh (deploy, staging, merge request…).
+- **Kế toán / tài chính:** dùng thuật ngữ kế toán Việt (accrual = trích trước, reconciliation = đối chiếu…), giữ GST/SGD, số liệu chính xác.
+- **Hội thoại thông thường:** dịch tự nhiên, chỉ giữ tên riêng.
+Thêm chủ đề mới: thêm một mục vào `TOPICS` trong `live_caption/translate.py`.
+
 **Chuyển sang máy mới:** code (gồm mọi chỉnh sửa, cải tiến) nằm trên git. Model offline thì tải lại bằng nút trong app.
 Riêng `config.json` (từ riêng Họp/Game, tuỳ chỉnh, key) không lên git: vào Cài đặt → **Xuất cài đặt…** ở máy cũ,
 rồi **Nhập…** ở máy mới. Nếu chọn kèm key thì giữ file đó cẩn thận, đừng đưa lên git.

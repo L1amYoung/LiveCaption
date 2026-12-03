@@ -22,18 +22,70 @@ ROUTER_PREFIX = "router:"  # a model named "router:ag/gemini-4-hydrogen" goes th
 HEDGE_S = 1.5     # ask the second model if the first one is silent this long
 GIVE_UP_S = 3.5   # then use Google so the captions keep flowing
 
-SYSTEM_PROMPT = (
+MEETING_PROMPT = (
     "You translate live meeting speech from English to Vietnamese. "
     "Speakers are often from Singapore: expect Singlish particles (lah, leh, lor, can or not), "
     "and the text comes from speech recognition, so fix obvious mis-hearings using context. "
-    "Keep person names, company names, product names, code terms and numbers as they are. "
-    "Write natural, concise Vietnamese for a Vietnamese IT professional. "
+    "Keep person names, company names, product names and numbers as they are. "
+    "{topic} "
     "Translate only what is said in the NEW text: never add facts, names or terms that are not in it. "
     "The NEW text may be a sentence cut in the middle: translate the fragment as it is, do not complete it. "
     "Singlish: shiok = đã/sướng, jialat = căng/tệ, sian = chán, paiseh = ngại, steady = ổn/giỏi, "
     "can or not = được không, lah/leh/lor/meh = particles (translate the tone, not the word). "
     "Output only the Vietnamese translation of the NEW text, nothing else."
 )
+
+# Meeting templates ("chủ đề"): the topic decides which words stay English, which Vietnamese terms
+# to use, and which words Deepgram listens for. Add a topic here and it appears in the start window.
+TOPICS = {
+    "general": {
+        "label": "Hội thoại thông thường",
+        "prompt": "It is an everyday conversation. Write natural, friendly everyday Vietnamese and translate ordinary "
+                  "English words into Vietnamese; keep only names and brands in English.",
+        "keep": [],
+        "keyterms": [],
+    },
+    "it": {
+        "label": "IT / phần mềm",
+        "prompt": "It is an IT / software meeting. Write natural, concise Vietnamese for a Vietnamese IT professional "
+                  "and keep common IT terms in English as Vietnamese IT teams say them (deploy, sprint, staging, "
+                  "merge request, bug, ticket, release, API...).",
+        "keep": None,  # = IT_TERMS (defined below, also used by the offline translator)
+        "keyterms": ["staging", "UAT", "merge request", "pull request", "sprint", "deploy", "hotfix", "backlog"],
+    },
+    "accounting": {
+        "label": "Kế toán / tài chính",
+        "prompt": "It is an accounting / finance meeting. Use standard Vietnamese accounting terms: accounts payable = "
+                  "công nợ phải trả, accounts receivable = công nợ phải thu, accrual = trích trước, prepayment = trả "
+                  "trước, depreciation = khấu hao, amortisation = phân bổ, invoice = hoá đơn, reconciliation = đối "
+                  "chiếu, bank reconciliation = đối chiếu ngân hàng, balance sheet = bảng cân đối kế toán, P&L / "
+                  "income statement = báo cáo kết quả kinh doanh, cash flow = dòng tiền, general ledger = sổ cái, "
+                  "journal entry = bút toán, trial balance = bảng cân đối số phát sinh, audit = kiểm toán, "
+                  "provision = dự phòng, write-off = xoá sổ, month-end closing = khoá sổ cuối tháng, fiscal year = "
+                  "năm tài chính, revenue = doanh thu, expense = chi phí, budget = ngân sách, forecast = dự báo, "
+                  "payroll = bảng lương, tax filing = kê khai thuế. Keep abbreviations (GST, VAT, P&L, EBITDA, IFRS, "
+                  "SFRS, IRAS, ACRA, CFO) and currencies (SGD, USD, VND) as they are. Amounts, percentages and "
+                  "dates must be exactly right (e.g. 1.2 million = 1,2 triệu; 120k = 120 nghìn).",
+        "keep": ["GST", "VAT", "P&L", "EBITDA", "IFRS", "SFRS", "IRAS", "ACRA", "CFO", "KPI", "ROI", "SGD", "USD",
+                 "VND", "Xero", "QuickBooks", "SAP"],
+        "keyterms": ["accrual", "accounts payable", "accounts receivable", "reconciliation", "depreciation",
+                     "amortisation", "general ledger", "journal entry", "trial balance", "GST", "IRAS", "EBITDA"],
+    },
+}
+DEFAULT_TOPIC = "it"
+
+
+def meeting_prompt(topic: str) -> str:
+    t = TOPICS.get(topic) or TOPICS[DEFAULT_TOPIC]
+    return MEETING_PROMPT.replace("{topic}", t["prompt"])
+
+
+def topic_keep_terms(topic: str) -> list:
+    t = TOPICS.get(topic) or TOPICS[DEFAULT_TOPIC]
+    return IT_TERMS if t["keep"] is None else t["keep"]
+
+
+SYSTEM_PROMPT = meeting_prompt(DEFAULT_TOPIC)  # kept for older callers (Groq LLM translator)
 
 
 GAME_PROMPT = (
@@ -142,6 +194,7 @@ class GeminiTranslator:
         self.fallback_name = "offline" if fallback is not None else "google"
         self.hedge_s, self.give_up_s = HEDGE_S, GIVE_UP_S
         self.profile = "meeting"  # or "game" (set from cfg["profile"])
+        self.topic = DEFAULT_TOPIC  # meeting template (TOPICS), set from cfg["topic"]
         self._pool = ThreadPoolExecutor(max_workers=6)
         self.last_model = None
         self.last_error = ""
@@ -229,6 +282,8 @@ class GeminiTranslator:
 
     def translate(self, text: str, context=None) -> str:
         prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
+        if self.profile == "meeting":
+            prompt = meeting_prompt(self.topic)
         body = {"systemInstruction": {"parts": [{"text": prompt}]},
                 "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
                 "generationConfig": {"temperature": 0.2}}
@@ -271,7 +326,7 @@ class ArgosTranslator:
     on informal speech. IT terms and the `vocabulary` list are swapped for <0>, <1>… before
     translating and put back after, so they stay in English (tested: 4/4 kept)."""
 
-    def __init__(self, root, vocabulary=""):
+    def __init__(self, root, vocabulary="", topic=DEFAULT_TOPIC):
         import ctranslate2
         import sentencepiece as spm
         from pathlib import Path
@@ -279,11 +334,22 @@ class ArgosTranslator:
         self.tr = ctranslate2.Translator(str(d / "model"), device="cpu", compute_type="int8",
                                          inter_threads=2, intra_threads=2)  # 2 translations at once
         self.sp = spm.SentencePieceProcessor(model_file=str(d / "sentencepiece.model"))
-        extra = [t.strip() for t in vocabulary.split(",") if t.strip()]
-        terms = sorted(set(IT_TERMS + extra), key=len, reverse=True)
-        self._re = re.compile(r"(?<![\w/])(" + "|".join(re.escape(t) for t in terms) + r")(?![\w/])", re.I)
         self._ph = re.compile(r"<\s*(\d+)\s*>")
         self.last_model, self.last_error = "offline", ""
+        self.topic = None
+        self.set_topic(topic, vocabulary)
+
+    def set_topic(self, topic, vocabulary=""):
+        """Words kept in English depend on the meeting template (IT keeps "deploy"; accounting translates
+        "invoice" but keeps "GST")."""
+        if (topic, vocabulary) == (self.topic, getattr(self, "_vocab", None)):
+            return
+        extra = [t.strip() for t in vocabulary.split(",") if t.strip()]
+        terms = sorted(set(topic_keep_terms(topic) + extra), key=len, reverse=True)
+        # A pattern that never matches when the list is empty (general conversation, no names).
+        alt = "|".join(re.escape(t) for t in terms) or r"(?!x)x"
+        self._re = re.compile(r"(?<![\w/])(" + alt + r")(?![\w/])", re.I)
+        self.topic, self._vocab = topic, vocabulary
 
     @staticmethod
     def available(root) -> bool:
@@ -336,7 +402,7 @@ class ArgosTranslator:
 
 def make_offline_translator(cfg, root):
     if cfg.get("offline_translation", True) and ArgosTranslator.available(root):
-        return ArgosTranslator(root, cfg.get("vocabulary", ""))
+        return ArgosTranslator(root, cfg.get("vocabulary", ""), cfg.get("topic", DEFAULT_TOPIC))
     return None
 
 

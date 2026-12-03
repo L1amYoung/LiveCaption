@@ -34,6 +34,9 @@ class DeepgramEngine(GeminiStableEngine):
     def _url(self) -> str:
         terms = [t.strip() for t in self.cfg.get("vocabulary", "").split(",") if t.strip()]
         if self.cfg.get("profile", "meeting") == "meeting":
+            from .translate import DEFAULT_TOPIC, TOPICS
+            topic = TOPICS.get(self.cfg.get("topic", DEFAULT_TOPIC)) or TOPICS[DEFAULT_TOPIC]
+            terms += [t for t in topic["keyterms"] if t.lower() not in {x.lower() for x in terms}]
             terms += ["lah", "jialat"]
         params = [("model", self.model), ("language", "en"), ("encoding", "linear16"), ("sample_rate", "16000"),
                   ("channels", "1"), ("interim_results", "true"), ("smart_format", "true"), ("punctuate", "true"),

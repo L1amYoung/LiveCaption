@@ -282,6 +282,38 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   offline bị thay bằng bản Gemini nhảy cả dòng. Sửa: vẽ lại chỉ phần khác nhau (danh sách từ), từ mới/đổi được gõ dần
   (1 từ/tick, dài thì ~6 tick), đoạn tối đa ~320 ký tự (Tk wrap lại cả đoạn mỗi lần đổi: 150 câu liền một đoạn mất >60 s để vẽ), lịch sử trên màn hình 20k ký tự. Đo: 16–25 ms/tick (cũ: 40 ms, và tệ dần theo độ dài đoạn).
 
+## UI mới: ĐANG LÀM DỞ (dừng 03/12 ~17:00, người dùng hẹn mai làm tiếp)
+- Mockup đã duyệt hướng: https://claude.ai/artifact/KiR9n8s4d6w6RSfXn9EdLV (canvas "Live Caption UI").
+  - Phong cách "mềm, aesthetic": bản sáng nền kem `#f7f3ee`, chữ `#2b2622`; bản tối nền than ấm `#1c1916`, chữ `#f1ebe3`.
+    Họp = xanh lá dịu (`#e3e9df` / tối `#26302a`, nét `#7c9a82`), Game = cam đất (`#f0e1d5` / tối `#362922`).
+    Tiêu đề Fraunces (serif, có nghiêng), chữ thường Be Vietnam Pro. Bo tròn nhiều, nút dạng viên.
+  - Artboard: Main, Settings (sáng) · MainDark, SettingsDark · Overlay (họp), OverlayGame. Người dùng đã xem bản đầu
+    và chê "hơi AI" → đã làm lại bản mềm; hỏi thêm bản tối → đã làm; Cài đặt có "Giao diện: Theo Windows / Sáng / Tối".
+- Quyết định kỹ thuật (người dùng muốn "thành app", không phải web):
+  - Màn hình chính + Cài đặt: **pywebview** (cửa sổ app thật, HTML/CSS chạy trên WebView2 có sẵn trong Windows 11).
+    Đã cài `pywebview` và thử mở cửa sổ OK trên Python 3.14 (backend winforms); WebView2 runtime 158 có sẵn.
+    Không có WebView2/pywebview → tự quay về launcher Tk hiện tại.
+  - Cửa sổ phụ đề: GIỮ Tk (nhẹ, luôn trên cùng, đã tối ưu mượt), chỉ đổi màu/font/bo góc theo mockup Overlay*.
+    Font cho Tk: nạp TTF riêng bằng `AddFontResourceExW(..., FR_PRIVATE)`.
+- Đã làm: tải font OFL về `live_caption/ui/fonts/` (Be Vietnam Pro 400/500/600, Fraunces VF + Italic VF, kèm OFL).
+- Việc tiếp theo:
+  1. `live_caption/ui/index.html` (+ css/js): một trang, 2 view (chính / cài đặt), theme theo `prefers-color-scheme`
+     hoặc theo lựa chọn; copy màu/kích thước từ mockup.
+  2. `launcher.py`: class `Api` cho `js_api` — get_state, set_topic, save_settings, test_key, audio_devices,
+     download_models (báo % bằng `window.evaluate_js`), skip_models, export/import (`create_file_dialog`),
+     open_transcripts, start(mode) → đóng cửa sổ, trả mode cho vòng lặp `main()` như hiện tại.
+  3. Overlay Tk: màu than ấm, chữ ngà, font Be Vietnam Pro.
+  4. Đóng gói `.exe` (PyInstaller) + shortcut.
+- **Yêu cầu mới (03/12):** người khác dùng app trên máy CHƯA CÀI GÌ. Lần chạy đầu (và mỗi lần mở) phải tự kiểm tra
+  thiếu gì rồi tự cài, không bắt người dùng gõ lệnh:
+  - Python package trong `requirements.txt` (soundcard, numpy, websockets, requests, sv-ttk, pywebview…) → thiếu thì
+    `pip install` (hiện tiến độ trong cửa sổ, không có cmd).
+  - WebView2 runtime → thiếu thì dùng launcher Tk dự phòng, hoặc mời tải (bootstrapper của Microsoft).
+  - Model offline → đã có nút tải/bỏ qua (models.py).
+  - Chưa có key → mở thẳng Cài đặt mục Kết nối.
+  - Tốt nhất: bản `.exe` đóng gói sẵn Python + thư viện, để máy trắng (chưa có Python) vẫn chạy được.
+    Nếu chưa đóng gói thì `run.bat` phải tự kiểm tra Python, thiếu thì báo/cài (winget `Python.Python.3.12`).
+
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.
 2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.

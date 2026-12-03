@@ -1,0 +1,318 @@
+"""Start window + Settings, so nobody has to edit config.json by hand.
+
+    python -m live_caption.launcher        (run.bat does this)
+
+Start window: key status, "Họp" / "Game" buttons, Settings, open the transcripts folder.
+Settings: API keys (masked, with a "Kiểm tra" test button), engine, name lists, font size,
+opacity, audio device, live-translation style, second pass / accurate transcript / minutes.
+Everything is saved to config.json; keys are never printed.
+"""
+import json
+import os
+import shutil
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, ttk
+
+import requests
+
+from .app import ENGINES, MODES, ROOT
+
+CONFIG = ROOT / "config.json"
+BG, CARD, FG, DIM, ACCENT, OK, BAD = "#1c1c1c", "#2b2b2b", "#f2f2f2", "#9a9a9a", "#57c8ff", "#6ccb5f", "#ff99a4"  # Sun Valley dark
+FONT = "Segoe UI"
+STYLES = {"fast": "Nhanh (~0.9 s, đuôi hay đổi)", "balanced": "Cân bằng (~1.15 s)", "steady": "Ổn định (~1.4 s)"}
+
+
+def load_cfg() -> dict:
+    if not CONFIG.exists() and (ROOT / "config.example.json").exists():
+        shutil.copy(ROOT / "config.example.json", CONFIG)
+    return json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+
+
+def save_cfg(cfg: dict):
+    CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def test_key(kind: str, key: str) -> tuple[bool, str]:
+    """Cheap request that only checks the key (no audio, almost no cost)."""
+    if not key:
+        return False, "chưa nhập"
+    try:
+        if kind == "deepgram":
+            r = requests.get("https://api.deepgram.com/v1/projects", headers={"Authorization": f"Token {key}"}, timeout=10)
+        else:
+            r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"pageSize": 1},
+                             headers={"x-goog-api-key": key}, timeout=10)
+    except requests.RequestException as e:
+        return False, f"lỗi mạng ({type(e).__name__})"
+    if r.status_code == 200:
+        return True, "hợp lệ ✓"
+    return False, {401: "sai key", 403: "key bị từ chối", 429: "hết quota"}.get(r.status_code, f"HTTP {r.status_code}")
+
+
+def audio_devices() -> list[str]:
+    try:
+        import soundcard as sc
+        return [m.name for m in sc.all_microphones(include_loopback=True) if m.isloopback]
+    except Exception:
+        return []
+
+
+def style(root):
+    """Windows 11 look (Sun Valley theme, dark). The plain 'clam' theme looked dated: grey
+    read-only combo boxes with grey text, old check boxes and sliders."""
+    try:
+        import sv_ttk
+        sv_ttk.set_theme("dark")
+    except Exception:
+        ttk.Style(root).theme_use("clam")
+    s = ttk.Style(root)
+    s.configure("TLabel", font=(FONT, 10))
+    s.configure("Dim.TLabel", foreground=DIM, font=(FONT, 9))
+    s.configure("Title.TLabel", font=(FONT, 18, "bold"))
+    s.configure("H.TLabel", font=(FONT, 11, "bold"))
+    s.configure("Big.Accent.TButton", font=(FONT, 12, "bold"), padding=(16, 14))
+    s.configure("Big.TButton", font=(FONT, 12, "bold"), padding=(16, 14))
+    root.configure(bg=BG)
+
+
+class Settings(tk.Toplevel):
+    def __init__(self, master, cfg: dict, on_saved):
+        super().__init__(master)
+        self.cfg, self.on_saved = cfg, on_saved
+        self.title("Cài đặt · Live Caption")
+        self.configure(bg=BG)
+        style(self)
+        self.geometry("640x760")
+        self.minsize(560, 600)
+        self.transient(master)
+        self.grab_set()
+
+        # Fixed footer: Save / Cancel stay visible however far the form is scrolled.
+        bar = ttk.Frame(self, padding=(20, 10, 20, 14))
+        bar.pack(side="bottom", fill="x")
+        ttk.Button(bar, text="Huỷ", width=10, command=self.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(bar, text="Lưu", width=10, style="Accent.TButton", command=self._save).pack(side="right")
+        ttk.Separator(self, orient="horizontal").pack(side="bottom", fill="x")
+
+        canvas = tk.Canvas(self, bg=BG, highlightthickness=0)
+        body = ttk.Frame(canvas, padding=20)
+        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        win = canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win, width=e.width))
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(-1 * (e.delta // 120), "units"))
+        canvas.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+        self.row = 0
+
+        def section(title):
+            ttk.Label(body, text=title, style="H.TLabel").grid(row=self.row, column=0, columnspan=3, sticky="w", pady=(16, 6))
+            self.row += 1
+
+        def field(label, widget, hint=None):
+            ttk.Label(body, text=label).grid(row=self.row, column=0, sticky="nw", padx=(0, 12), pady=4)
+            widget.grid(row=self.row, column=1, columnspan=2, sticky="ew", pady=4)
+            self.row += 1
+            if hint:
+                ttk.Label(body, text=hint, style="Dim.TLabel", wraplength=420).grid(row=self.row, column=1, columnspan=2, sticky="w")
+                self.row += 1
+
+        # --- keys
+        section("🔑 API key")
+        self.keys = {}
+        for kind, label, url in (("deepgram", "Deepgram", "console.deepgram.com"),
+                                 ("gemini", "Gemini", "aistudio.google.com/apikey")):
+            var = tk.StringVar(value=cfg.get(f"{kind}_api_key", ""))
+            frame = ttk.Frame(body)
+            entry = ttk.Entry(frame, textvariable=var, show="•")
+            entry.pack(side="left", fill="x", expand=True)
+            result = ttk.Label(frame, text="", style="Dim.TLabel", width=14)
+            show = ttk.Button(frame, text="Hiện", width=5,
+                              command=lambda e=entry: e.configure(show="" if e.cget("show") else "•"))
+            check = ttk.Button(frame, text="Kiểm tra", command=lambda k=kind, v=var, r=result: self._test(k, v, r))
+            show.pack(side="left", padx=(6, 0)); check.pack(side="left", padx=(6, 0)); result.pack(side="left", padx=(8, 0))
+            field(label, frame, f"Lấy key tại {url}")
+            self.keys[kind] = var
+
+        # --- engine & behaviour
+        section("🎧 Nhận giọng nói")
+        self.engine = tk.StringVar(value=cfg.get("engine", "deepgram"))
+        cb = ttk.Combobox(body, state="readonly", values=[f"{k} — {v}" for k, v in ENGINES.items()])
+        cb.set(next((f"{k} — {v}" for k, v in ENGINES.items() if k == self.engine.get()), ""))
+        cb.bind("<<ComboboxSelected>>", lambda e: self.engine.set(cb.get().split(" — ")[0]))
+        field("Engine", cb)
+        devices = ["Mặc định (loa đang dùng)"] + audio_devices()
+        self.device = ttk.Combobox(body, state="readonly", values=devices)
+        self.device.set(cfg.get("device") or devices[0])
+        field("Nghe từ", self.device, "Loa/tai nghe mà cuộc họp đang phát ra.")
+
+        self.flags = {}
+        for key, label, default in (("second_pass", "Tự sửa phụ đề sau vài giây (nghe lại, chính xác hơn)", True),
+                                    ("accurate_transcript", "Transcript chính xác + tách người nói khi tắt app", True),
+                                    ("summarize_on_exit", "Biên bản tiếng Việt sau buổi họp", True),
+                                    ("offline_translation", "Dịch tạm offline ngay trên máy (hiện nhanh)", True)):
+            var = tk.BooleanVar(value=bool(cfg.get(key, default)))
+            ttk.Checkbutton(body, text=label, variable=var, style="Switch.TCheckbutton").grid(
+                row=self.row, column=0, columnspan=3, sticky="w", pady=4)
+            self.row += 1
+            self.flags[key] = var
+
+        # --- vocabulary
+        section("📝 Tên riêng, thuật ngữ (cách nhau bằng dấu phẩy)")
+        self.vocab = tk.Text(body, height=3, bg=CARD, fg=FG, insertbackground=FG, relief="flat", wrap="word",
+                             font=(FONT, 10), padx=8, pady=6, highlightthickness=1, highlightbackground="#3a3a3a",
+                             highlightcolor=ACCENT)
+        self.vocab.insert("1.0", cfg.get("vocabulary", ""))
+        field("Họp", self.vocab, "Tên người, dự án, sản phẩm… giúp nghe và dịch đúng.")
+        self.gvocab = tk.Text(body, height=3, bg=CARD, fg=FG, insertbackground=FG, relief="flat", wrap="word",
+                              font=(FONT, 10), padx=8, pady=6, highlightthickness=1, highlightbackground="#3a3a3a",
+                              highlightcolor=ACCENT)
+        self.gvocab.insert("1.0", cfg.get("game_vocabulary", ""))
+        field("Game", self.gvocab, "Tên nhân vật, địa danh trong game.")
+
+        # --- display
+        section("🖥 Hiển thị")
+        self.font = tk.IntVar(value=int(cfg.get("font_size", 20)))
+        field("Cỡ chữ tiếng Việt", ttk.Spinbox(body, from_=12, to=40, textvariable=self.font, width=6))
+        self.opacity = tk.DoubleVar(self, value=float(cfg.get("opacity", 0.96)))
+        f = ttk.Frame(body)
+        pct = ttk.Label(f, width=5, anchor="e")
+        scale = ttk.Scale(f, from_=0.6, to=1.0, variable=self.opacity,
+                          command=lambda v: pct.configure(text=f"{float(v):.0%}"))
+        scale.pack(side="left", fill="x", expand=True)
+        pct.pack(side="left", padx=(8, 0))
+        scale.set(self.opacity.get())
+        pct.configure(text=f"{self.opacity.get():.0%}")
+        field("Độ đậm nền", f)
+        self.style_var = ttk.Combobox(body, state="readonly", values=list(STYLES.values()))
+        self.style_var.set(STYLES.get(cfg.get("caption_style", "fast"), STYLES["fast"]))
+        field("Dịch tạm", self.style_var, "Nhanh: hiện sớm nhưng đuôi câu hay đổi. Ổn định: chậm hơn, ít nhảy chữ.")
+        self.show_en = tk.BooleanVar(value=bool(cfg.get("show_english", True)))
+        ttk.Checkbutton(body, text="Hiện dòng tiếng Anh", variable=self.show_en, style="Switch.TCheckbutton").grid(
+            row=self.row, column=0, columnspan=3, sticky="w", pady=4)
+        self.row += 1
+        self.gap = tk.DoubleVar(value=float(cfg.get("paragraph_gap_s", 2.0)))
+        field("Xuống đoạn khi nghỉ (giây)", ttk.Spinbox(body, from_=0.5, to=10, increment=0.5, textvariable=self.gap, width=6))
+
+        # --- files
+        section("📂 Lưu transcript")
+        self.tdir = tk.StringVar(value=str(cfg.get("transcript_dir", "transcripts")))
+        f = ttk.Frame(body)
+        ttk.Entry(f, textvariable=self.tdir).pack(side="left", fill="x", expand=True)
+        ttk.Button(f, text="Chọn…", command=self._pick_dir).pack(side="left", padx=(6, 0))
+        field("Thư mục", f, "Có thể chọn thư mục Google Drive để tự đồng bộ.")
+
+    def _test(self, kind, var, label):
+        label.configure(text="đang kiểm tra…", foreground=DIM)
+
+        def run():
+            ok, msg = test_key(kind, var.get().strip())
+            self.after(0, lambda: label.configure(text=msg, foreground=OK if ok else BAD))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _pick_dir(self):
+        d = filedialog.askdirectory(parent=self, initialdir=str(ROOT))
+        if d:
+            self.tdir.set(d)
+
+    def _save(self):
+        c = self.cfg
+        for kind, var in self.keys.items():
+            c[f"{kind}_api_key"] = var.get().strip()
+        c["engine"] = self.engine.get()
+        dev = self.device.get()
+        c["device"] = None if dev.startswith("Mặc định") else dev
+        for key, var in self.flags.items():
+            c[key] = bool(var.get())
+        c["vocabulary"] = " ".join(self.vocab.get("1.0", "end").split())
+        c["game_vocabulary"] = " ".join(self.gvocab.get("1.0", "end").split())
+        c["font_size"] = int(self.font.get())
+        c["opacity"] = round(float(self.opacity.get()), 2)
+        c["caption_style"] = next((k for k, v in STYLES.items() if v == self.style_var.get()), "fast")
+        c["show_english"] = bool(self.show_en.get())
+        c["paragraph_gap_s"] = float(self.gap.get())
+        c["transcript_dir"] = self.tdir.get().strip() or "transcripts"
+        save_cfg(c)
+        self.on_saved()
+        self.destroy()
+
+
+class Launcher:
+    def __init__(self):
+        self.cfg = load_cfg()
+        self.choice = None
+        r = self.root = tk.Tk()
+        r.title("Live Caption EN → VI")
+        r.configure(bg=BG)
+        r.geometry("560x470")
+        r.resizable(False, False)
+        style(r)
+        box = ttk.Frame(r, padding=26)
+        box.pack(fill="both", expand=True)
+        ttk.Label(box, text="Live Caption  EN → VI", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(box, text="Phụ đề + dịch trực tiếp cho mọi cuộc họp và game", style="Dim.TLabel").pack(anchor="w", pady=(2, 16))
+        self.status = ttk.Label(box, text="", style="Dim.TLabel", justify="left")
+        self.status.pack(anchor="w", pady=(0, 16))
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        row.columnconfigure((0, 1), weight=1)
+        ttk.Button(row, text=MODES["meeting"]["label"], style="Big.Accent.TButton",
+                   command=lambda: self._start("meeting")).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ttk.Button(row, text=MODES["game"]["label"], style="Big.Accent.TButton",
+                   command=lambda: self._start("game")).grid(row=0, column=1, sticky="ew", padx=(6, 0))
+        tools = ttk.Frame(box)
+        tools.pack(fill="x", pady=(14, 0))
+        ttk.Button(tools, text="⚙  Cài đặt", command=self._settings).pack(side="left")
+        ttk.Button(tools, text="📂  Transcript", command=self._open_transcripts).pack(side="left", padx=8)
+        ttk.Label(box, text="Trong lúc chạy: Ctrl+G đổi Họp/Game · Ctrl +/− cỡ chữ · Ctrl+E ẩn tiếng Anh · Esc thoát",
+                  style="Dim.TLabel", wraplength=460).pack(anchor="w", pady=(18, 0))
+        self._refresh()
+
+    def _refresh(self):
+        c = self.cfg = load_cfg()
+        eng = c.get("engine", "deepgram")
+        need = "deepgram" if eng == "deepgram" else ("gemini" if eng != "offline" else None)
+        mark = lambda k: "✓" if c.get(f"{k}_api_key") else "✗ chưa có"
+        lines = [f"Engine: {ENGINES.get(eng, eng)}",
+                 f"Deepgram key: {mark('deepgram')}    ·    Gemini key: {mark('gemini')}"]
+        if need and not c.get(f"{need}_api_key"):
+            lines.append(f"⚠ Cần nhập key {need.title()} trong Cài đặt trước khi bắt đầu.")
+        self.status.configure(text="\n".join(lines))
+
+    def _settings(self):
+        Settings(self.root, self.cfg, self._refresh)
+
+    def _open_transcripts(self):
+        d = Path(self.cfg.get("transcript_dir", "transcripts"))
+        d = d if d.is_absolute() else ROOT / d
+        d.mkdir(parents=True, exist_ok=True)
+        os.startfile(d)  # Windows
+
+    def _start(self, mode):
+        eng = self.cfg.get("engine", "deepgram")
+        need = "deepgram" if eng == "deepgram" else ("gemini" if eng != "offline" else None)
+        if need and not self.cfg.get(f"{need}_api_key"):
+            self._settings()
+            return
+        self.choice = mode
+        self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+        return self.choice
+
+
+def main():
+    while True:
+        mode = Launcher().run()
+        if not mode:
+            return
+        from .app import main as run_app
+        run_app(["--mode", mode])
+        # back to the start window after the meeting ends (Esc)
+
+
+if __name__ == "__main__":
+    main()

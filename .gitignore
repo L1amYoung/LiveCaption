@@ -1,0 +1,8 @@
+config.json
+transcripts/
+__pycache__/
+models/
+.window_geometry
+*.pcm
+*.wav
+.recording_*

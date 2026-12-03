@@ -1,0 +1,354 @@
+"""English -> Vietnamese translators.
+
+- gemini: stable Gemini text models with request budgets and hedged requests (default).
+- google: free public endpoint used by Google Translate web (no key, unofficial,
+  may be rate limited). Fast, sentence by sentence, no context, weak on IT terms.
+- groq_llm: an LLM on Groq (free tier) with the last lines as context.
+  Falls back to google on any error.
+"""
+import json
+import re
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+import requests
+
+GOOGLE_URL = "https://translate.googleapis.com/translate_a/single"
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+ROUTER_URL = "http://127.0.0.1:20128/v1"  # 9router on this PC (OpenAI-compatible)
+ROUTER_PREFIX = "router:"  # a model named "router:ag/gemini-4-hydrogen" goes through 9router
+HEDGE_S = 1.5     # ask the second model if the first one is silent this long
+GIVE_UP_S = 3.5   # then use Google so the captions keep flowing
+
+SYSTEM_PROMPT = (
+    "You translate live meeting speech from English to Vietnamese. "
+    "Speakers are often from Singapore: expect Singlish particles (lah, leh, lor, can or not), "
+    "and the text comes from speech recognition, so fix obvious mis-hearings using context. "
+    "Keep person names, company names, product names, code terms and numbers as they are. "
+    "Write natural, concise Vietnamese for a Vietnamese IT professional. "
+    "Translate only what is said in the NEW text: never add facts, names or terms that are not in it. "
+    "The NEW text may be a sentence cut in the middle: translate the fragment as it is, do not complete it. "
+    "Singlish: shiok = đã/sướng, jialat = căng/tệ, sian = chán, paiseh = ngại, steady = ổn/giỏi, "
+    "can or not = được không, lah/leh/lor/meh = particles (translate the tone, not the word). "
+    "Output only the Vietnamese translation of the NEW text, nothing else."
+)
+
+
+GAME_PROMPT = (
+    "You translate live English dialogue from a video game (cutscenes, characters talking, combat callouts) "
+    "into Vietnamese subtitles, like a good Vietnamese fan-subtitle team. "
+    "The text comes from speech recognition over music and sound effects, so fix obvious mis-hearings using context. "
+    "Keep character names, place names, factions and invented terms in their original form. "
+    "Keep the speakers' tone: casual, rough, sarcastic, archaic or emotional as in the original; translate swearing "
+    "naturally, not literally. Keep pronouns (tôi/cậu, anh/em, ta/ngươi, tao/mày...) CONSISTENT with the previous lines "
+    "of the same scene; pick them from the relationship and tone, and do not switch without a reason. "
+    "Write short subtitle-style lines. Translate only what is said in the NEW text, never add events or names. "
+    "The NEW text may be cut in the middle: translate the fragment as it is. "
+    "Output only the Vietnamese translation of the NEW text, nothing else."
+)
+# profile -> (system prompt, how many previous lines to show as context)
+PROFILES = {"meeting": (SYSTEM_PROMPT, 3), "game": (GAME_PROMPT, 6)}
+
+
+def build_user_prompt(text: str, context=None, glossary: str = "", n_context: int = 3) -> str:
+    user = ""
+    if glossary:
+        user += f"Spelling list (use only for words that ARE in the NEW text; never add them): {glossary}\n"
+    if context:
+        user += "Previous lines (context only, do not translate):\n" + "\n".join(context[-n_context:]) + "\n"
+    return user + f"NEW text:\n{text}"
+
+
+def router_chat(base_url, api_key, model, messages, timeout=15, temperature=0.2) -> str:
+    """One chat completion through 9router. It may answer as SSE even with stream=false,
+    so both shapes are read. Raises on HTTP errors; returns "" for an empty answer."""
+    r = requests.post(base_url.rstrip("/") + "/chat/completions",
+                      headers={"Authorization": f"Bearer {api_key}"},
+                      json={"model": model, "messages": messages, "temperature": temperature, "stream": False},
+                      timeout=timeout)
+    r.raise_for_status()
+    raw = r.content.decode("utf-8", "replace")
+    if raw.lstrip().startswith("data:"):
+        out = []
+        for line in raw.splitlines():
+            if line.startswith("data:") and "[DONE]" not in line:
+                for c in json.loads(line[5:]).get("choices", []):
+                    out.append((c.get("delta") or {}).get("content") or "")
+        return "".join(out).strip()
+    return (json.loads(raw)["choices"][0]["message"].get("content") or "").strip()
+
+
+class GoogleTranslator:
+    def __init__(self, target="vi", source="en"):
+        self.target, self.source = target, source
+        self.session = requests.Session()
+
+    def translate(self, text: str, context=None) -> str:
+        params = {"client": "gtx", "sl": self.source, "tl": self.target, "dt": "t", "q": text}
+        r = self.session.get(GOOGLE_URL, params=params, timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        return "".join(part[0] for part in data[0] if part and part[0])
+
+
+class GroqLLMTranslator:
+    def __init__(self, api_key, model, glossary="", target="vi"):
+        self.api_key, self.model, self.glossary = api_key, model, glossary
+        self.fallback = GoogleTranslator(target=target)
+        self.session = requests.Session()
+
+    def translate(self, text: str, context=None) -> str:
+        try:
+            r = self.session.post(
+                GROQ_CHAT_URL,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                json={
+                    "model": self.model,
+                    "temperature": 0.2,
+                    "messages": [
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": build_user_prompt(text, context, self.glossary)},
+                    ],
+                },
+                timeout=10,
+            )
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"].strip()
+        except Exception:
+            return self.fallback.translate(text)
+
+
+class GeminiTranslator:
+    """Stable Gemini text models (default gemini-3.5-flash-lite, ~0.5-1 s per sentence).
+
+    Measured 02/12/2026 on a free-tier key:
+    - only 15 requests/minute per model, so each model has its own budget and a model that
+      answers 429 rests for the delay the server asks for;
+    - latency swings from 0.6 s to 30 s+, so requests are hedged: if the first model is silent
+      after HEDGE_S the second one is asked too, the first answer wins, and after GIVE_UP_S
+      Google free is used (weak on IT terms: "staging" -> "dàn dựng").
+    """
+
+    def __init__(self, api_key, models, glossary="", target="vi", rpm=14, fallback=None,
+                 router_url=ROUTER_URL, router_key=""):
+        # "router:..." models need a 9router key; without one they are dropped.
+        models = [m for m in models if not m.startswith(ROUTER_PREFIX) or router_key]
+        self.api_key, self.models, self.glossary = api_key, models, glossary
+        self.router_url, self.router_key = router_url, router_key
+        self.rpm = rpm
+        self.fallback = fallback or GoogleTranslator(target=target)
+        self.fallback_name = "offline" if fallback is not None else "google"
+        self.hedge_s, self.give_up_s = HEDGE_S, GIVE_UP_S
+        self.profile = "meeting"  # or "game" (set from cfg["profile"])
+        self._pool = ThreadPoolExecutor(max_workers=6)
+        self.last_model = None
+        self.last_error = ""
+        self._sent = {m: [] for m in models}       # request times in the last minute
+        self._rest_until = {m: 0.0 for m in models}
+        self._lock = threading.Lock()
+
+    def _budget(self, model) -> int:
+        now = time.time()
+        with self._lock:
+            self._sent[model] = [t for t in self._sent[model] if now - t < 60]
+            if now < self._rest_until[model]:
+                return 0
+            return self.rpm - len(self._sent[model])
+
+    def spare_capacity(self) -> float:
+        """Share of the per-minute budget still free, across all models (0..1)."""
+        return sum(max(0, self._budget(m)) for m in self.models) / (self.rpm * len(self.models))
+
+    def _rest(self, model, resp):
+        delay = 30.0
+        try:
+            for d in resp.json()["error"].get("details", []):
+                if d.get("retryDelay"):
+                    delay = float(str(d["retryDelay"]).rstrip("s")) + 1
+        except Exception:
+            pass
+        with self._lock:
+            self._rest_until[model] = time.time() + delay
+
+    def _call(self, model, body):
+        """One request. Returns the translation, or None (and records why)."""
+        with self._lock:
+            self._sent[model].append(time.time())
+        if model.startswith(ROUTER_PREFIX):
+            return self._call_router(model, body)
+        try:
+            r = requests.post(GEMINI_URL.format(model=model), headers={"x-goog-api-key": self.api_key},
+                              json=body, timeout=15)
+            if r.status_code == 200:
+                parts = r.json()["candidates"][0].get("content", {}).get("parts", [])
+                out = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                if out:
+                    return out
+                self.last_error = f"{model}: empty answer"
+            else:
+                self.last_error = f"{model}: HTTP {r.status_code}"
+                if r.status_code == 429:
+                    self._rest(model, r)
+        except (requests.RequestException, KeyError, IndexError, ValueError) as e:
+            self.last_error = f"{model}: {type(e).__name__}"
+        return None
+
+    def _call_router(self, model, body):
+        """Same request through 9router (Google AI Plus via Antigravity). Measured 02/12/2026 with
+        ag/gemini-4-hydrogen: good Vietnamese but 4-18 s per sentence (median 6.8 s), so it is
+        meant as the last model in the list, used when the Gemini key is out of quota."""
+        messages = [{"role": "system", "content": body["systemInstruction"]["parts"][0]["text"]},
+                    {"role": "user", "content": body["contents"][0]["parts"][0]["text"]}]
+        try:
+            out = router_chat(self.router_url, self.router_key, model[len(ROUTER_PREFIX):], messages,
+                              timeout=20, temperature=body["generationConfig"]["temperature"])
+            if out:
+                return out
+            self.last_error = f"{model}: empty answer"
+        except requests.HTTPError as e:
+            code = e.response.status_code
+            self.last_error = f"{model}: HTTP {code}"
+            if code in (429, 503):  # 9router locks a model for ~2 min after an upstream error
+                with self._lock:
+                    self._rest_until[model] = time.time() + 120
+        except (requests.RequestException, KeyError, IndexError, ValueError) as e:
+            self.last_error = f"{model}: {type(e).__name__}"
+        return None
+
+    def _first_result(self, futures, until):
+        pending = set(futures)
+        while pending and time.time() < until:
+            finished, pending = wait(pending, timeout=max(0.0, until - time.time()), return_when=FIRST_COMPLETED)
+            for f in finished:
+                if f.result():
+                    self.last_model = futures[f]
+                    return f.result()
+        return None
+
+    def translate(self, text: str, context=None) -> str:
+        prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
+        body = {"systemInstruction": {"parts": [{"text": prompt}]},
+                "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
+                "generationConfig": {"temperature": 0.2}}
+        self.last_error = ""
+        models = [m for m in self.models if self._budget(m) > 0]
+        futures, start = {}, time.time()
+        for i, model in enumerate(models[:2]):
+            if i == 1:
+                done = self._first_result(futures, until=start + self.hedge_s)
+                if done:
+                    return done
+            futures[self._pool.submit(self._call, model, body)] = model
+        done = self._first_result(futures, until=start + self.give_up_s)
+        if done:
+            return done
+        if not self.last_error:
+            self.last_error = "no model answered in time" if futures else "all models out of quota"
+        self.last_model = self.fallback_name
+        return self.fallback.translate(text)
+
+
+ARGOS_DIR = "models/argos_en_vi/translate-en_vi-1_9"
+# Kept in English, as Vietnamese IT teams say them (the offline model turned "OTP" into
+# "máy ợ nóng", "staging" into "dàn xếp", "code" into "mật mã").
+IT_TERMS = ["merge request", "pull request", "code review", "stand-up", "standup", "back-end", "backend",
+            "front-end", "frontend", "API", "OTP", "UAT", "QA", "staging", "production", "deploy", "deployment",
+            "sprint", "GitLab", "GitHub", "DevOps", "Jira", "Confluence", "Sentry", "dashboard", "pipeline",
+            "pipelines", "blocker", "blockers", "hotfix", "CI/CD", "commit", "code", "repo", "branch",
+            "bug", "bugs", "ticket", "tickets", "task", "tasks", "deadline", "release", "feature"]
+
+
+_PARTICLES = re.compile(r",?\s*\b(?:lah|leh|lor|meh|sia|hor)\b", re.I)
+_MANGLED = re.compile(r"""["“”«»'‘’]\s*(\d{1,2})\s*["“”«»'‘’]|<\s*(?=\d)(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})\s*>""")
+
+
+class ArgosTranslator:
+    """Offline EN->VI on this PC (Argos Translate 1.9 model, CTranslate2 int8).
+
+    ~0.15 s per sentence on an i5-3330, no quota, nothing leaves the machine. Weaker than Gemini
+    on informal speech. IT terms and the `vocabulary` list are swapped for <0>, <1>… before
+    translating and put back after, so they stay in English (tested: 4/4 kept)."""
+
+    def __init__(self, root, vocabulary=""):
+        import ctranslate2
+        import sentencepiece as spm
+        from pathlib import Path
+        d = Path(root) / ARGOS_DIR
+        self.tr = ctranslate2.Translator(str(d / "model"), device="cpu", compute_type="int8",
+                                         inter_threads=2, intra_threads=2)  # 2 translations at once
+        self.sp = spm.SentencePieceProcessor(model_file=str(d / "sentencepiece.model"))
+        extra = [t.strip() for t in vocabulary.split(",") if t.strip()]
+        terms = sorted(set(IT_TERMS + extra), key=len, reverse=True)
+        self._re = re.compile(r"(?<![\w/])(" + "|".join(re.escape(t) for t in terms) + r")(?![\w/])", re.I)
+        self._ph = re.compile(r"<\s*(\d+)\s*>")
+        self.last_model, self.last_error = "offline", ""
+
+    @staticmethod
+    def available(root) -> bool:
+        from pathlib import Path
+        return (Path(root) / ARGOS_DIR / "model" / "model.bin").exists()
+
+    def spare_capacity(self) -> float:
+        return 1.0
+
+    def translate(self, text: str, context=None, beam: int = 2) -> str:
+        """beam=1 (greedy) is faster; used for the live tail, which is replaced soon anyway."""
+        found: list[str] = []
+
+        def hide(m):
+            found.append(m.group(0))
+            return f"<{len(found) - 1}>"
+
+        # Singlish particles confuse the offline model ("lah" -> "<h"): drop them here only.
+        src = self._re.sub(hide, _PARTICLES.sub("", text))
+        pieces = self.tr.translate_batch([self.sp.encode(src, out_type=str)], beam_size=beam,
+                                         max_decoding_length=300)[0].hypotheses[0]
+        out = " ".join("".join(pieces).replace("▁", " ").split())
+        used: set[int] = set()
+
+        def put_back(m):
+            i = int(m.group(1))
+            if i < len(found):
+                used.add(i)
+                return found[i]
+            return ""
+
+        out = self._ph.sub(put_back, out)
+        # The model sometimes mangles the brackets: <0> -> "0" / «0» / '0' / <0 / 0>.
+        def mangled(m):
+            i = int(next(g for g in m.groups() if g))
+            if i < len(found) and i not in used:
+                used.add(i)
+                return found[i]
+            return m.group(0)
+
+        if len(used) < len(found):
+            out = _MANGLED.sub(mangled, out)
+        # ... or drops the number ("<>"): fill those with the unused terms in order.
+        rest = [t for i, t in enumerate(found) if i not in used]
+        out = re.sub(r"<\s*>", lambda m: rest.pop(0) + " " if rest else "", out)
+        out = out.replace("<", "").replace(">", "")  # stray bracket pieces ("<h")
+        out = out.replace("♪", "").replace("♫", "")  # the model learnt from film subtitles
+        return " ".join(out.split())
+
+
+def make_offline_translator(cfg, root):
+    if cfg.get("offline_translation", True) and ArgosTranslator.available(root):
+        return ArgosTranslator(root, cfg.get("vocabulary", ""))
+    return None
+
+
+def make_translator(cfg) -> object:
+    kind = cfg.get("translator", "google")
+    if kind == "gemini" and cfg.get("gemini_api_key"):
+        models = cfg.get("gemini_translate_models", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+        return GeminiTranslator(cfg["gemini_api_key"], models, cfg.get("vocabulary", ""),
+                                cfg.get("target_language", "vi"), rpm=int(cfg.get("gemini_rpm", 14)),
+                                router_url=cfg.get("router_base_url", ROUTER_URL),
+                                router_key=cfg.get("router_api_key", ""))
+    if kind == "groq_llm" and cfg.get("groq_api_key"):
+        return GroqLLMTranslator(cfg["groq_api_key"], cfg.get("groq_llm_model", "llama-3.3-70b-versatile"),
+                                 cfg.get("vocabulary", ""), cfg.get("target_language", "vi"))
+    return GoogleTranslator(target=cfg.get("target_language", "vi"))

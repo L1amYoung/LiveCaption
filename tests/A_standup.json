@@ -1,0 +1,55 @@
+{
+ "rate": 1,
+ "lines": [
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Morning everyone, can hear me or not?",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Yes, can hear you. Your audio a bit soft only.",
+   "pause": 800
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Okay, let's do the standup quickly lah, I have another call at ten.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Yesterday I finished the login page and pushed the code to GitLab already.",
+   "pause": 700
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Today I will fix the bug where the OTP expires too fast, the client complained about it.",
+   "pause": 1000
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Wah, that one quite urgent. Can or not you finish by tomorrow?",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Should be can, but I need the backend team to change the token expiry from two minutes to five minutes.",
+   "pause": 1100
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Okay, I will ask Wei Ming to handle it. Any blockers?",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "No blockers. Oh, actually the staging server is very slow since Monday, quite jialat.",
+   "pause": 1000
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Noted, I will check with DevOps after this call. Alright, thank you, see you tomorrow.",
+   "pause": 600
+  }
+ ]
+}

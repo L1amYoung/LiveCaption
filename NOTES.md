@@ -1,0 +1,274 @@
+# Ghi chú tiến độ (cập nhật 2026-12-02 chiều)
+
+## Trạng thái
+- Engine mặc định: **`gemini-stable`**, chỉ dùng model stable:
+  - Nghe: `gemini-3.5-transcribe-live` qua Live API.
+  - Dịch: `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Google.
+  - Biên bản: `gemini-3.5-flash` → flash-lite.
+- Engine `gemini` (live-translate-**preview**) vẫn còn, làm phương án phụ.
+- Kết quả test với 8 bài (4 mô phỏng, 4 video YouTube thật): xem README mục 5. Bộ test nằm trong `tests/`.
+
+## Hiểu biết quan trọng về transcribe-live (đã kiểm chứng)
+- Server gửi `interimInputTranscription` (chữ tạm, cộng dồn) và `inputTranscription` (câu chốt).
+  Câu chốt đôi khi **bị cắt mất câu đầu hoặc câu cuối**, nên app lấy bản dài hơn giữa câu chốt và chữ tạm.
+- Bộ phát hiện giọng nói của server: (1) chờ ~1.1 s mới đóng lượt nên mất chữ đầu của người nói sau;
+  (2) **không nhận ra** giọng nhỏ, nhiễu kiểu điện thoại.
+  → App tự quản lý lượt nói (`gemini_vad_mode: client`, `automaticActivityDetection.disabled`).
+  **Phải chờ server báo ACTIVITY_END rồi mới gửi activityStart**, nếu không server bỏ qua lệnh Start và mất câu kế tiếp.
+- AGC (`audio.AutoGain`) cần cho cuộc gọi nhỏ tiếng. Video thật V1 cũng nhỏ tiếng như vậy.
+
+## Key Gemini: gói FREE
+- Giới hạn của `gemini-3.5-flash-lite`: 15 lần/phút, 500 lần/ngày. `gemini-3.5-flash`: 20 lần/ngày.
+  `gemini-3.1-flash-lite` có tốc độ thất thường (0.6 s đến hơn 30 s) nên translator gửi dự phòng song song (1.5 s / 3.5 s).
+- Ngày 02/12, các bài test đã dùng hết quota trong ngày của 3.5-flash-lite và 3.5-flash.
+  Vì vậy kết quả dịch cuối ngày có nhiều câu phải dùng Google.
+- Ở gói free, Google được dùng dữ liệu gửi lên → đã khuyên người dùng bật billing trước khi họp với đối tác.
+
+## Dịch lai offline + Gemini (thêm 02/12 chiều)
+- Người dùng than bản dịch trễ khoảng 10 s, và hỏi có cách offline không.
+- Đã thêm `ArgosTranslator`: offline, khoảng 0.2 s mỗi câu, giữ thuật ngữ bằng placeholder `<n>`.
+  Model dịch hay làm rơi số trong placeholder thành `<>`, nên app điền lại theo thứ tự.
+- `gemini-stable` giờ chạy lai:
+  - Dịch tạm offline mỗi 0.6 s trong lúc đang nói.
+  - Câu chốt hiện ngay bằng sự kiện `vi_line(id, text)`, rồi Gemini thay vào cùng id
+    (hedge 2.5 s, bỏ cuộc sau 8 s).
+  - Luồng offline và luồng Gemini tách riêng, để Gemini chậm không chặn câu kế tiếp.
+- Thêm engine `offline` (sherpa-onnx zipformer + Argos). Chất lượng kém: WER 33%, điểm dịch 3/2.
+  Chỉ dùng khi cần riêng tư tuyệt đối.
+- Đã thử nhận giọng nói offline bằng sherpa: WER 23–33%, chỉ tốn 15% CPU, không có dấu câu. Kém xa Gemini (2–10%).
+
+## Độ mượt + chống mất chữ (02/12 chiều, test với video người dùng đưa: Eminem "Rap God", 5.6 từ/s)
+- Nhạc hoặc nói liền làm lượt nói kéo 30 s. Server reset chữ tạm mà không gửi câu chốt nên mất 133 từ:
+  WER 69%, cả 150 s chỉ có 2 câu chốt.
+  → Cắt lượt ở chỗ âm lượng trầm xuống sau 7 s (`max_turn_ms`), tối đa 12 s (`hard_turn_ms`).
+  → Phát hiện reset chữ tạm (`_is_reset`) thì chốt luôn phần cũ (`_commit`); nếu câu chốt của server lặp lại phần đó thì cắt bỏ (`_drop_committed`).
+  Kết quả: WER 34%, 20 câu chốt.
+- Overlay hiện chữ dần từng từ (`TICK_MS` 60): chữ tạm hiện từng từ thay vì nhảy cụm 2–7 từ mỗi 0.5 s.
+  So sánh bỏ qua dấu câu và hoa/thường để không chớp khi server sửa dấu.
+- Dịch tạm offline theo câu, có bộ nhớ đệm (`_fast_by_sentence`): câu đã xong giữ nguyên bản dịch, chỉ dịch lại câu đang nói.
+  Chu kỳ cập nhật 0.4 s.
+- Argos: bỏ tiểu từ Singlish trước khi dịch; sửa placeholder bị biến dạng (`"0"`, `<0`, `<h`);
+  thêm bug/ticket/task/deadline/release vào danh sách giữ nguyên.
+- Đo bằng `tests/uxeval.py`:
+  - A: từ hiện sau 0.75 s; dòng VI cập nhật mỗi 0.5 s; bản dịch hiện 0.22 s sau khi chốt câu.
+  - V1: từ hiện sau 0.56 s; VI mỗi 0.51 s.
+- Lưu ý khi sửa code bằng Bash heredoc trên máy này: `\\` bị gộp thành `\` (đã làm hỏng `\n`, `\b`).
+  Với regex hoặc escape thì dùng Edit tool.
+
+## 9router (Google AI Plus qua Antigravity), thêm 02/12 chiều
+- 9router chạy trên máy ở `http://127.0.0.1:20128/v1` (định dạng OpenAI).
+  Key lưu trong `config.json` (`router_api_key`), hoặc đặt qua env `ROUTER_API_KEY`.
+- Với tài khoản AI Plus, chỉ `ag/gemini-4-hydrogen` chạy được. Các model `ag/*` khác báo 404.
+- **Biên bản**: gọi router trước (`router_summary_model`), lỗi thì quay về key Gemini. Mất khoảng 10–14 s, chất lượng tốt.
+- **Dịch**: `router:ag/gemini-4-hydrogen` đứng cuối `gemini_translate_models`.
+  Translator chỉ gửi tới 2 model còn quota, nên router chỉ được dùng khi một model Gemini đã hết quota.
+  Mỗi câu mất 4–18 s (trung vị 6.8 s), vượt mốc bỏ cuộc 8 s khá thường xuyên, khi đó app giữ bản Argos.
+- STT live **không** đi qua router được: router không proxy Live API. STT của router chỉ nhận file và dùng key Gemini thường.
+- Rủi ro: Google đang khóa tài khoản dùng Antigravity qua proxy (issue decolua/9router#5695).
+  Nội dung họp sẽ đi qua tài khoản Google cá nhân.
+- Bản sao lưu file trước khi sửa nằm trong scratchpad của session đã sửa.
+
+## Tiếng Trung, chữ bị cắt, độ trễ < 1 s (02/12 tối, video "Let It Go" người dùng đưa)
+- Tiếng Trung xuất hiện vì transcribe-live tự đoán ngôn ngữ (với bài hát thì đoán nhầm).
+  → `inputAudioTranscription.languageCodes` (`gemini_language_codes`, mặc định `["en-US"]`).
+  Thêm bộ lọc `_clean` phía app: bỏ ký tự CJK khi nguồn là tiếng Anh, bỏ dòng rác như "_ _ _".
+- Chữ bị cắt ở mép phải: ô Text mặc định rộng 80 ký tự, rộng hơn cửa sổ hẹp, nên chữ mới rơi ra ngoài.
+  Người dùng tưởng là trễ 3 s. → `width=1`, ô chữ co theo cửa sổ.
+- Cuộn chuột để đọc lại (giữ khoảng 30k ký tự). Khi đang xem lại thì không tự nhảy xuống cuối;
+  phím End hoặc cuộn xuống đáy để chạy tiếp. Vị trí được giữ theo chỉ số dòng, không theo tỉ lệ.
+- Đo qua đường âm thanh thật (phát vào VB-Cable "CABLE Input", app bắt loopback; `CABLE=1 python uxeval.py …`):
+  - A: từ hiện sau 0.83 s.
+  - Let It Go: từ hiện sau 0.70 s (p90 1.6 s); dòng VI theo sau thêm 0.14 s.
+  - Phần trễ còn lại nằm ở server Gemini (chữ tạm gửi về mỗi ~0.5 s).
+- 9router (`ag/gemini-4-hydrogen`) đã kiểm tra: dịch ~5 s/câu, chất lượng tốt; biên bản 12 s.
+
+## Chống "nhảy" bản dịch (02/12 tối, bài "The Other Side of Paradise" người dùng đưa)
+- Trước khi sửa: mỗi từ mới làm cả câu bị dịch lại, 2–6 từ đổi mỗi lần cập nhật.
+  Ngoài ra mỗi câu đổi chữ 2 lần (bản offline rồi bản Gemini), và câu bị cắt dở thì dịch sai.
+- Dòng tạm giờ dịch theo **cụm đóng băng**: một cụm (dấu câu, ≥6 từ, hoặc ngưng 0.7 s) được dịch một lần,
+  không bao giờ đổi nữa; tiếng Việt chỉ dài thêm ở cuối.
+- Câu chốt: chờ Gemini tối đa `gemini_hold_s` (1.0 s) rồi mới hiện bản offline (`_show_line`).
+  Dòng tạm được giữ tới khi dòng chốt của nó hiện ra, nên không có lúc trống.
+- Đuôi câu cụt (≤8 từ, chưa có dấu chấm) được giữ lại (`_carry`) để ghép với câu sau.
+  Nếu sau 2.5 s không có câu sau thì dịch luôn.
+- Argos: bỏ ký hiệu ♪.
+- Kết quả:
+  - A: dòng tạm viết lại 0 từ; 12/15 câu không đổi sau khi hiện; điểm dịch 9/9; VI cập nhật mỗi 1.35 s.
+  - Bài hát: 0/9 câu đổi; điểm dịch 5/4 vì phần nghe sai lời do có nhạc.
+- Đánh đổi: VI cập nhật thưa hơn (0.5 s lên khoảng 1.3 s) để không còn nhảy chữ.
+
+## Mục tiêu dưới 1 s (02/12 tối)
+- Thêm **đuôi sống** (`vi_tail`): những từ chưa vào cụm đóng băng được dịch offline ở mỗi lần cập nhật
+  (khoảng 0.1 s) và hiện màu mờ ở cuối dòng. Chỉ phần đuôi đổi, phần cụm vẫn đứng yên.
+- Sự kiện `vi_cover(utt, n)` để đo; `uxeval.py` báo `vi_catch_up` = sau bao lâu tiếng Việt phủ kịp n từ tiếng Anh.
+- Đo qua VB-Cable:
+  - A: EN 0.86 s + VI catch-up 0.09 s → **VI ≈ 0.95 s** (trung vị).
+  - V1: EN 0.87 s + 0.11 s → **≈ 0.98 s**. p90 khoảng 1.4–1.9 s.
+- Giới hạn: server gửi chữ tạm theo nhịp cố định ~0.48 s, dù gửi gói 100, 50 hay 20 ms (đã thử).
+  Giảm bộ đệm WASAPI xuống 20 ms không giúp gì, đã hoàn tác.
+- Engine offline (sherpa) cũng không nhanh hơn: EN 0.8 s, WER 30%.
+- Muốn trễ thấp hơn hẳn (khoảng 0.3 s) thì phải đổi dịch vụ nghe: Soniox hoặc Deepgram streaming (trả phí). App đã có engine soniox.
+
+## Research hệ thống live caption + chế độ game (02/12 tối)
+Nguồn: Whisper-Streaming (local agreement LA-2), Google re-translation (mask-k, normalized erasure),
+OBS LocalVocal (Whisper + CTranslate2 M2M100), Translumo / LunaTranslator (dịch game bằng OCR chữ trên màn hình).
+- **Model dịch offline** (đo trên i5-3330, 13 câu, Gemini chấm):
+  - Argos: 0.17 s/câu, 7/6.
+  - M2M100-418M: 1.06 s, 5/4.
+  - NLLB-600M: 1.46 s, 8/7, giấy phép CC-BY-NC (không dùng thương mại).
+  → Giữ Argos. Đã xoá 2 model kia.
+- **Đuôi tiếng Việt**: đo bằng normalized erasure (NE, `tests/flicker.py`) và độ trễ từng từ (`vi_word_lag` trong uxeval):
+
+  | Cách hiện đuôi | Nói → VI (p50) | NE |
+  |---|---|---|
+  | full | 0.87 s | 1.76 |
+  | mask-4 | 1.15 s | 0.68 |
+  | agreement | 1.42 s | 0.33 |
+
+  Agreement phía tiếng Anh (`en_agree`) không có lợi nên tắt.
+  → `caption_style` fast / balanced / steady, đổi bằng **Ctrl+M** khi đang chạy. Mặc định fast.
+- **Chế độ** `--mode meeting|game`; `run.bat` hỏi khi mở; `run_game.bat` / `run_meeting.bat`; **Ctrl+G** đổi khi đang chạy.
+  - Game: prompt `GAME_PROMPT` (xưng hô nhất quán, giữ giọng điệu, 6 câu ngữ cảnh), dùng `game_vocabulary`, không làm biên bản.
+  - Test game (giọng thật trong cắt cảnh, `tests` G1/G2):
+    - Cyberpunk 2077: điểm dịch 5/4 → **7/6**, VI p50 0.68 s.
+    - Witcher 3 (Spirit Tree): 4/3 → 4/5. Phần nghe sai 50% vì giọng bị biến âm và có nhạc, phần dịch không cứu được.
+- Ý tưởng chưa làm: OCR phụ đề game (kiểu Translumo) cho game có sẵn phụ đề tiếng Anh. Chính xác hơn nghe audio nhưng cần cửa sổ borderless.
+
+## Độ trễ thật < 1 s — đang làm dở (dừng tối 02/12, người dùng hẹn mai làm tiếp)
+- Đã sửa cách đo: tính từ lúc **nói xong** từng từ (mốc thời gian từng từ của phụ đề YouTube; lúc nói xong = lúc từ kế tiếp bắt đầu,
+  tối đa +0.6 s). Số liệu cũ đo từ lúc bắt đầu từ nên bị đội lên.
+  `uxeval.py` có thêm `vi_word_lag` và `word_detail`. Phải chạy lại `prep_video.py` để có `words` trong ref.
+- Qua VB-Cable, sau khi thêm dịch đuôi song song (`_fast_pool`, Argos `inter_threads=2`):
+
+  | Đoạn | EN p50 / p90 | VI p50 / p90 |
+  |---|---|---|
+  | V1 | 0.55 / 0.86 s | 0.71 / 1.14 s |
+  | V3 | 0.67 / 0.91 s | 0.81 / 1.09 s |
+  | G1 game | 0.72 / 1.17 s | 0.90 / 1.53 s |
+
+  Mỗi lần chạy lệch nhau khoảng ±0.15 s. Có một lần V1 đo được EN p90 0.73, VI p90 0.93.
+- Hướng đang làm: **2 phiên song song** (`dual_session`, `_session` / `_shadow` / `_on_shadow_interim` trong engine_gemini_stable).
+  - Phiên phụ mở lượt muộn hơn `dual_offset_s` (0.24 s), nên chữ tạm về xen kẽ.
+  - Probe (`scratchpad/dualprobe.py`): khoảng cách giữa các lần cập nhật giảm từ 0.49 s xuống **0.21 s**.
+  - Code đã viết và biên dịch được, nhưng **CHƯA test trong app**. Mặc định đang TẮT (`dual_session: false`).
+  - Mai: bật bằng `dual_session=true`, chạy `CABLE=1 python tests/uxeval.py gemini-stable V1_straits_engineers dual_session=true`
+    (cả V3 và G1), so p90 với bảng trên. Kiểm tra WER không tăng, không lặp chữ.
+    Nếu đạt thì bật mặc định và ghi chú rằng phần nghe tốn gấp đôi quota.
+- File test (wav, ref) nằm trong scratchpad của session (`scratchpad/sim`), có thể đã bị xoá.
+  Tạo lại bằng `tests/build.py` (kịch bản TTS) và `tests/prep_video.py` / `prep_manual.py` (video: CGigQNBNhUE V1, MsxcpZr1LpM V3, KveDDLs-F8U G1).
+  Cần copy `prep_video.py` bản mới (có `word_ends`) vào `tests/`.
+
+### Kết quả test `dual_session` (03/12) — KHÔNG dùng
+- V1 qua VB-Cable, `dual_session=true`:
+  - EN p50/p90 0.80/1.18 s (bản 1 phiên: 0.55/0.86).
+  - VI p50/p90 1.00/1.93 s.
+  - **WER 10.8%** (bản 1 phiên: 3.3%). Nhịp cập nhật vẫn 0.49 s.
+- Trace (`scratchpad/dualdebug.py`, 60 s): chữ tạm của phiên phụ được nhận 40 lần, "không dài hơn" 60 lần, không khớp 10 lần.
+  Khi gửi bù audio dồn một lúc, 2 phiên lại về cùng pha, nên phiên phụ hiếm khi đi trước. Phiên chính còn chậm và sai thêm.
+- Giữ `dual_session` mặc định false. Code còn đó nếu sau này muốn thử offset khác.
+- Kết luận về mục tiêu < 1 s:
+  - Với Gemini transcribe-live, giới hạn thực tế là EN p90 ≈ 0.9 s, VI p90 ≈ 1.1 s.
+  - Muốn chắc chắn dưới 1 s ở p90 thì phải dùng dịch vụ STT streaming từng chữ như Soniox hoặc Deepgram (engine soniox đã có, cần key).
+  - DeepSeek chỉ có model text nên không giúp phần nghe. Thay phần dịch bằng DeepSeek cũng không nhanh hơn: phần dịch tức thì đang chạy offline 0.15 s.
+
+### Cắt độ trễ dịch tạm (03/12)
+- Thay vòng lặp 50 ms bằng sự kiện (`_interim_evt`) để dịch ngay khi có chữ mới. Phần đuôi dịch với beam=1 (110 ms so với 132 ms).
+- VB-Cable:
+  - V1: EN p90 0.97, VI p50/p90 0.73/1.21.
+  - V3: EN p90 0.99, VI 0.77/1.12.
+  - Độ trễ tiếng Việt đuổi theo tiếng Anh: p50 0.06 s (trước 0.10 s), p90 0.3–0.4 s.
+- Hôm nay chữ tiếng Anh từ server chậm hơn hôm qua (p90 0.97–0.99 so với 0.86–0.91). Phần nghe đã chạm hoặc vượt 1 s ở p90,
+  nên tiếng Việt không thể chắc chắn dưới 1 s với Gemini. Cần STT streaming (Soniox / Deepgram, cần key người dùng).
+
+### Quyết định của người dùng (03/12)
+Giữ Gemini, chấp nhận độ trễ hiện tại:
+- Một nửa số từ có tiếng Việt dưới 0.8 s; 10% chậm nhất khoảng 1.1–1.2 s.
+- Không đổi sang Soniox / Deepgram, không cần key mới. Mục tiêu "dưới 1 s" khép lại ở mức này.
+
+## Độ chính xác + 9router bị chặn (03/12)
+- **9router / Antigravity bị chặn**: `[403] ... reset after 1m` cho tài khoản AI Plus.
+  Người dùng quyết giữ cách cũ, nên đã gỡ `router:ag/gemini-4-hydrogen` khỏi `gemini_translate_models`
+  và xoá `router_summary_model` khỏi config.json. `router_api_key` vẫn giữ.
+- **Lượt nghe thứ 2** (`second_pass`, mặc định bật): audio của mỗi lượt nói được nghe lại bằng model text kèm danh sách tên riêng.
+  Sửa dòng EN (`en_fix`) và dịch lại dòng VI.
+  - Nghe lại cửa sổ gồm lượt hiện tại và các lượt trước (`second_pass_turns`, mặc định 2), rồi căn chữ
+    bằng `_tail_after` để lấy đúng phần của lượt hiện tại.
+  - Chỉ sửa khi độ dài hợp lý (0.5–2 lần) và bỏ qua lượt bị chốt sớm.
+  - Kết quả của mỗi lượt được ghi bằng sự kiện `second_pass` (fixed / same / no answer / ...).
+- **Đo độ chính xác** (bộ so sánh `tests/eval.py` coi các cách viết tương đương là giống nhau, bỏ tiếng ừ/à, bỏ chú thích trong ngoặc, xử lý dấu nháy cong):
+  - Nghe lại cả đoạn một lần trên các kịch bản có lời gốc: A 100%, B 99.4%, C 100%, D 100%.
+  - Trong app (nghe lại từng lượt): A từ 97.7% lên 98.5% (còn sai "wah", "jialat"; đã thêm từ Singlish vào prompt).
+  - IELTS (playlist người dùng gửi): phụ đề người làm bỏ sót câu hỏi và từ đệm, nên dùng bản tham chiếu từng chữ
+    tạo bằng `scratchpad/goldref.py` (nghe lại cả đoạn).
+    - Band 8: trực tiếp 95.9%, lượt 2 từng lượt 96.6%.
+    - Band 6.5: trực tiếp 96.2%; cửa sổ 2 lượt **98.5%**; cửa sổ 3 lượt **98.7%** (VI p50/p90 0.39/0.92 s).
+  - Lần chạy lại có 24/33 lượt bị bỏ vì chạm giới hạn 15 lần/phút (lượt 2 và phần dịch dùng chung `3.1-flash-lite`).
+    → Lượt 2 giờ dùng `gemini-flash-lite-latest` trước vì có quota riêng. **Chưa test lại sau thay đổi này.**
+- Chiều 03/12: mọi model Gemini nghe được audio đều không dùng được với key này.
+  `3.1-flash-lite`, `flash-lite-latest` và `omni` hết quota ngày (`flash-lite-latest` dùng chung quota với `3.5-flash-lite`);
+  `3.5-flash`, `3.6-flash` và `flash-latest` báo 503; `3.7-flash` và `3.8-flash` không trả lời.
+  → Đã viết sẵn lượt 2 dùng **Groq Whisper** (`groq:whisper-large-v3-turbo`, đứng đầu `second_pass_models`, chỉ dùng khi có `groq_api_key`).
+  Request đã kiểm tra với key giả (401). Đang chờ người dùng tạo key Groq để test.
+- **Deepgram (03/12, key trong config `deepgram_api_key`)**:
+  - Lượt 2 dùng `deepgram:nova-3` (đứng đầu `second_pass_models`, có `keyterm` từ danh sách tên riêng).
+  - **Transcript chính xác cuối buổi** (`accurate.py`): engine ghi audio vào `transcripts/.recording_*.pcm`.
+    Khi tắt app, cả file được gửi cho Deepgram (paragraphs + diarize = tách người nói), dịch, rồi ghi `*.accurate.md`.
+    Biên bản lấy từ bản này; file ghi âm tạm bị xoá.
+    `app.main` chờ việc này xong trước khi thoát (thread pool của translator từ chối nhận việc khi Python đang tắt, khiến phần VI ra rỗng).
+  - Kết quả:
+    - Deepgram nghe nguyên đoạn: A 99.2%, B 99.4%, C 99.2%, IELTS 6.5 99.2%; D 97.4% (do cách viết ngày/tiền); IELTS 8 95.9% (so với tham chiếu do Gemini tạo).
+    - **Chạy GUI e2e kịch bản A: transcript trực tiếp 99.2%, transcript chính xác 99.2%, tách đúng 2 người nói.** Lỗi còn lại: "Wah" → "What?".
+    - Trong app, IELTS 6.5 với lượt 2 Deepgram (cửa sổ 3 lượt): 96.7%, vì lượt 2 chỉ nghe được cửa sổ ngắn.
+  - Bộ so sánh `tests/eval.py`: chuẩn hoá ngày tháng, tiền (S$, SGD), viết tắt (they're = they are), một số cách viết tên.
+- **Engine `deepgram` (03/12)**: Deepgram nova-3 streaming cho phần nghe trực tiếp (`engine_deepgram.py`).
+  Dùng chữ tạm theo từng từ; chốt câu bằng `speech_final` / `UtteranceEnd`; tên riêng qua `keyterm`.
+  Phần dịch, lượt 2 và transcript chính xác dùng chung với gemini-stable.
+- **Sửa cuốn chiếu** (lượt 2):
+  - Nghe lại khoảng 45 s gần nhất (tối đa 6 lượt) và sửa mọi câu trong cửa sổ (`_split_by_lines`).
+  - Không sửa câu đầu cửa sổ khi cửa sổ bắt đầu giữa mạch nói (Deepgram cắt mất chữ đầu).
+  - Câu cũ chỉ đổi khi 2 cửa sổ liên tiếp đồng ý; mỗi câu xem lại tối đa 3 lần (trước đó có câu bị sửa qua lại 5 lần).
+- **So sánh trên IELTS 6.5** (tham chiếu từng chữ), cả hai dùng lượt 2 Deepgram:
+
+  | Engine | Trực tiếp | Sau lượt 2 | EN p50/p90 | VI p50/p90 |
+  |---|---|---|---|---|
+  | Gemini | 96.0% | 97.2% | 0.33/0.77 s | 0.43/0.95 s |
+  | Deepgram | 96.5% | **99.0%** | 0.33/0.96 s | 0.45/1.18 s |
+
+  Kịch bản A với Deepgram: trực tiếp 98.5%, **99.2%** sau lượt 2.
+  → **config.json đặt `engine: deepgram`**. Muốn nhanh hơn khoảng 0.2 s ở p90 thì dùng `--engine gemini-stable`.
+- Chi phí Deepgram, ước lượng chưa đo: streaming khoảng $0.46/giờ. Lượt 2 gửi lại tới 45 s audio cho mỗi lượt nói, nên khoảng $2–3/giờ.
+  Credit $200 đủ cho khoảng 60 giờ họp.
+- **Sửa lỗi chép trùng ở lượt 2** (03/12, phát hiện khi chạy playlist IELTS): audio của câu mới nhất có lẫn vài chữ đầu câu sau.
+  `_split_by_lines` giờ bỏ chữ dư sau chữ khớp cuối cùng, nhưng giữ đúng số chữ cuối đã sửa.
+  Video nJJy: trước khi sửa lượt 2 làm tụt 96.9% → 93.8%; sau khi sửa tăng 96.9% → 97.5% (so với phụ đề).
+- **Playlist IELTS**: đã chạy 31/43 video thì người dùng dừng để test video khác.
+  Script `scratchpad/sim/batch_ielts.py` chạy tiếp được (bỏ qua video đã xong). Chấm điểm bằng `dg_ref_score.py`, phân tích lỗi bằng `error_report.py`.
+- **Podcast C1** (-FRvSfMoNJw, phút 1–4), tham chiếu là Deepgram nghe nguyên đoạn (`prep_dgref.py`):
+  - Người nói gần như không ngắt hơi, nên Deepgram không gửi `speech_final` suốt 40 s. Dòng VI tạm phình to và bị dịch lại từ đầu: VI p90 3.15 s.
+  - → Engine Deepgram tự chốt câu từ các mảnh `is_final` khi ≥12 từ có dấu câu, hoặc ≥25 từ (`deepgram_max_words`).
+  - Sau khi sửa: **99.8%** sau lượt 2 (trực tiếp 98.9%); EN p50/p90 0.50/0.92 s; **VI 0.63/1.08 s**.
+- **Podcast 1 giờ, 5 đoạn 12 phút chạy song song** (03/12):
+  - Trực tiếp 98.7%, **sau lượt 2 đạt 99.4%** (trung bình có trọng số); 4/5 đoạn ≥99.4%; 0 lỗi kết nối.
+  - Độ trễ đo khi chạy song song không đại diện (5 phiên tranh CPU).
+  - Bài chạy 1 giờ liền một phiên: `results/long_deepgram_C1_full.jsonl` + `long_report.txt`.
+- **Giao diện chạy liền thành đoạn** (03/12, người dùng phàn nàn "được vài chữ lại xuống dòng"):
+  - Overlay lưu câu kèm thời điểm và nối các câu bằng dấu cách.
+  - Chỉ sang đoạn mới khi nghỉ quá `paragraph_gap_s` (2 s). Chữ đang nói và đuôi VI nằm ngay trên dòng đó.
+  - `en_fix` và `vi_line` sửa tại chỗ.
+  - Theme mới (`THEME`): lề 16 px, giãn dòng, vạch ngăn giữa EN và VI.
+- **Dọn code + giao diện cài đặt** (03/12 chiều):
+  - Gỡ code `dual_session` (bị loại).
+  - Chuyển engine groq/soniox/local sang `legacy/`. `ENGINES` trong app.py còn deepgram, gemini-stable, offline, gemini.
+  - `live_caption/launcher.py` + `run.bat`: màn hình khởi động (Họp / Game, trạng thái key, Cài đặt, mở thư mục transcript).
+    Cài đặt gồm: key Deepgram/Gemini (ẩn, có nút Kiểm tra), engine, thiết bị âm thanh, các tuỳ chọn, từ vựng họp/game, hiển thị, thư mục lưu.
+    Thoát buổi họp bằng Esc thì quay lại màn hình khởi động.
+  - Overlay: cửa sổ mặc định 1100x460, cỡ chữ 20, nhớ kích thước và vị trí (`.window_geometry`).
+- **Việc người dùng chọn tiếp** (03/12): (1) tách người nói khi đang họp; (4) đóng gói .exe; (5) xem lại sau họp: tìm kiếm, đánh dấu, xuất; (6) đọc bản dịch thành tiếng (thử với game).
+- Việc tiếp theo cho mục tiêu 99%:
+  1. Chạy lại I2 và I1 với `second_pass_turns=3`.
+  2. Nếu ổn định ≥98.5% thì đặt 3 làm mặc định.
+  3. Bật billing sẽ hết vấn đề quota.
+
+## Việc còn lại
+1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.
+2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.

@@ -1,0 +1,20 @@
+{
+ "rate": 2,
+ "lines": [
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "So the main reason we are proposing to migrate the reporting module to the new data warehouse is that the current setup cannot handle the volume anymore, every month end the batch jobs run for more than six hours and sometimes they fail halfway, which means the finance team in Singapore has to wait until the next morning to get their numbers",
+   "pause": 200
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "and on top of that the licence for the old database will expire in March next year, so if we do nothing we will have to renew it for another three years at almost double the price, which management already said is not acceptable",
+   "pause": 200
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "what we suggest instead is a phased approach where your team in Vietnam builds the new pipelines in the first two sprints, then we run both systems in parallel for one month to compare the results, and only after the finance team signs off we switch over completely and decommission the old servers",
+   "pause": 200
+  }
+ ]
+}

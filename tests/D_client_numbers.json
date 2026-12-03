@@ -1,0 +1,45 @@
+{
+ "rate": 0,
+ "lines": [
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Thanks for joining. Let me confirm the timeline for the Changi project.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Phase one go live is on the fifteenth of January, and phase two is end of March.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Understood. For phase one, the budget we approved is one hundred and twenty thousand Singapore dollars.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Correct. Please send the revised quotation to Jessica Tan by Thursday, five p.m. Singapore time.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Sure. Also, we need the API documentation for the payment gateway, version three point two.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "I will ask Rajesh from our side to share it on Confluence today.",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft David Desktop",
+   "text": "Great. One more question, is the penetration test still scheduled for the second week of February?",
+   "pause": 900
+  },
+  {
+   "voice": "Microsoft Zira Desktop",
+   "text": "Yes, the vendor is CyberArmour, and they need VPN access three days before the test starts.",
+   "pause": 700
+  }
+ ]
+}

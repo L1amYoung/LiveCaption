@@ -1,0 +1,5 @@
+soundcard>=0.4.3
+numpy>=2.0
+websockets>=13
+requests>=2.31
+sv-ttk>=2.6

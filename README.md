@@ -33,7 +33,10 @@ Lấy API key cho engine bạn chọn, dán vào `config.json` hoặc đặt bi�
 | **groq** | https://console.groq.com/keys | Miễn phí, tối đa 8 giờ/ngày | Chữ hiện sau khi người nói ngừng 1–3 s |
 | **local** | Không cần key | Miễn phí, chạy offline | Máy i5-3330 trễ 3–12 s, sai vài từ, chỉ để dự phòng |
 
-**Model offline** (cần cho chế độ lai và engine `offline`, tải một lần khoảng 400 MB):
+**Model offline** (không bắt buộc, khoảng 400 MB, không có trong git). Lần đầu mở app, màn hình chính hỏi
+**Tải model offline** hoặc **Không tải, dùng Gemini**. Không tải thì app dịch hoàn toàn bằng Gemini (bản dịch
+đầu chậm hơn khoảng 1 s, engine `offline` không dùng được). Đổi ý sau: Cài đặt → Tải…
+Tải bằng dòng lệnh: `python -m live_caption.models`. Hoặc tải tay:
 
 ```powershell
 pip install sherpa-onnx sentencepiece ctranslate2

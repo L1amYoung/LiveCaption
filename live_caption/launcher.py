@@ -158,6 +158,14 @@ class Settings(tk.Toplevel):
                 row=self.row, column=0, columnspan=3, sticky="w", pady=4)
             self.row += 1
             self.flags[key] = var
+        from .models import missing, packages_missing
+        if missing() or packages_missing():
+            f = ttk.Frame(body)
+            ttk.Label(f, text="Chưa có model offline: bản dịch tạm không chạy, chỉ dịch bằng Gemini.",
+                      style="Dim.TLabel", wraplength=360).pack(side="left")
+            ttk.Button(f, text="Tải…", command=self._want_models).pack(side="left", padx=(8, 0))
+            f.grid(row=self.row, column=0, columnspan=3, sticky="w", padx=(4, 0), pady=(0, 4))
+            self.row += 1
 
         # --- vocabulary
         section("📝 Tên riêng, thuật ngữ (cách nhau bằng dấu phẩy)")
@@ -204,6 +212,14 @@ class Settings(tk.Toplevel):
         ttk.Button(f, text="Chọn…", command=self._pick_dir).pack(side="left", padx=(6, 0))
         field("Thư mục", f, "Có thể chọn thư mục Google Drive để tự đồng bộ.")
 
+    def _want_models(self):
+        """Undo "Không tải": the start window shows the download offer again."""
+        c = load_cfg()
+        c.pop("offline_models", None)
+        save_cfg(c)
+        self.on_saved()
+        self.destroy()
+
     def _test(self, kind, var, label):
         label.configure(text="đang kiểm tra…", foreground=DIM)
 
@@ -246,7 +262,7 @@ class Launcher:
         r = self.root = tk.Tk()
         r.title("Live Caption EN → VI")
         r.configure(bg=BG)
-        r.geometry("560x470")
+        r.minsize(560, 420)  # height follows the content (the offline-model offer adds a block)
         r.resizable(False, False)
         style(r)
         box = ttk.Frame(r, padding=26)
@@ -266,8 +282,19 @@ class Launcher:
         tools.pack(fill="x", pady=(14, 0))
         ttk.Button(tools, text="⚙  Cài đặt", command=self._settings).pack(side="left")
         ttk.Button(tools, text="📂  Transcript", command=self._open_transcripts).pack(side="left", padx=8)
-        ttk.Label(box, text="Trong lúc chạy: Ctrl+G đổi Họp/Game · Ctrl +/− cỡ chữ · Ctrl+E ẩn tiếng Anh · Esc thoát",
-                  style="Dim.TLabel", wraplength=460).pack(anchor="w", pady=(18, 0))
+        # Offline models are not in git (~400 MB): offer a one-click download when missing.
+        self.offer = ttk.Frame(box)
+        ttk.Label(self.offer, text="Chưa có model offline (~400 MB). Có model thì bản dịch đầu hiện nhanh hơn ~1 s "
+                  "và dùng được engine offline; không có thì dịch hoàn toàn bằng Gemini.",
+                  style="Dim.TLabel", wraplength=480, justify="left").pack(anchor="w")
+        btns = ttk.Frame(self.offer)
+        btns.pack(anchor="w", pady=(6, 0))
+        self.dl = ttk.Button(btns, text="⬇  Tải model offline", command=self._download_models)
+        self.dl.pack(side="left")
+        ttk.Button(btns, text="Không tải, dùng Gemini", command=self._skip_models).pack(side="left", padx=8)
+        self.hint = ttk.Label(box, text="Trong lúc chạy: Ctrl+G đổi Họp/Game · Ctrl +/− cỡ chữ · Ctrl+E ẩn tiếng Anh · Esc thoát",
+                              style="Dim.TLabel", wraplength=460)
+        self.hint.pack(anchor="w", pady=(18, 0))
         self._refresh()
 
     def _refresh(self):
@@ -279,7 +306,46 @@ class Launcher:
                  f"Deepgram key: {mark('deepgram')}    ·    Gemini key: {mark('gemini')}"]
         if need and not c.get(f"{need}_api_key"):
             lines.append(f"⚠ Cần nhập key {need.title()} trong Cài đặt trước khi bắt đầu.")
+        from .models import missing, packages_missing
+        ready = not missing() and not packages_missing()
+        skipped = c.get("offline_models") == "skip"
+        if ready:
+            lines.append("Model offline: ✓ (dịch tạm trên máy, rồi Gemini dịch lại)")
+        elif skipped:
+            lines.append("Model offline: không dùng (dịch bằng Gemini) · tải lại được trong Cài đặt")
+        if eng == "offline" and not ready:
+            lines.append("⚠ Engine offline cần model offline.")
+        if not ready and (not skipped or eng == "offline"):
+            self.offer.pack(anchor="w", fill="x", pady=(14, 0), before=self.hint)
+        else:
+            self.offer.pack_forget()
         self.status.configure(text="\n".join(lines))
+
+    def _skip_models(self):
+        c = load_cfg()
+        c["offline_models"] = "skip"
+        c["offline_translation"] = False
+        save_cfg(c)
+        self._refresh()
+
+    def _download_models(self):
+        from .models import install
+        self.dl.configure(state="disabled")
+
+        def run():
+            try:
+                install(lambda t: self.root.after(0, lambda: self.status.configure(text=t)))
+            except Exception as e:
+                msg = f"Tải model lỗi: {e}"
+                self.root.after(0, lambda: self.status.configure(text=msg))
+                self.root.after(0, lambda: self.dl.configure(state="normal"))
+                return
+            c = load_cfg()
+            c.pop("offline_models", None)
+            c["offline_translation"] = True
+            save_cfg(c)
+            self.root.after(1500, self._refresh)
+        threading.Thread(target=run, daemon=True).start()
 
     def _settings(self):
         Settings(self.root, self.cfg, self._refresh)

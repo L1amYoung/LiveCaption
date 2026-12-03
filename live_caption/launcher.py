@@ -95,6 +95,8 @@ class Settings(tk.Toplevel):
         bar.pack(side="bottom", fill="x")
         ttk.Button(bar, text="Huỷ", width=10, command=self.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(bar, text="Lưu", width=10, style="Accent.TButton", command=self._save).pack(side="right")
+        ttk.Button(bar, text="Xuất cài đặt…", command=self._export).pack(side="left")
+        ttk.Button(bar, text="Nhập…", command=self._import).pack(side="left", padx=(8, 0))
         ttk.Separator(self, orient="horizontal").pack(side="bottom", fill="x")
 
         canvas = tk.Canvas(self, bg=BG, highlightthickness=0)
@@ -158,14 +160,19 @@ class Settings(tk.Toplevel):
                 row=self.row, column=0, columnspan=3, sticky="w", pady=4)
             self.row += 1
             self.flags[key] = var
+        # Offline model status, always shown: downloaded, or a download button.
         from .models import missing, packages_missing
+        f = ttk.Frame(body)
+        self.model_status = ttk.Label(f, style="Dim.TLabel", wraplength=380)
+        self.model_status.pack(side="left")
+        self.model_btn = ttk.Button(f, text="⬇ Tải (~400 MB)", command=self._download_models)
         if missing() or packages_missing():
-            f = ttk.Frame(body)
-            ttk.Label(f, text="Chưa có model offline: bản dịch tạm không chạy, chỉ dịch bằng Gemini.",
-                      style="Dim.TLabel", wraplength=360).pack(side="left")
-            ttk.Button(f, text="Tải…", command=self._want_models).pack(side="left", padx=(8, 0))
-            f.grid(row=self.row, column=0, columnspan=3, sticky="w", padx=(4, 0), pady=(0, 4))
-            self.row += 1
+            self.model_status.configure(text="Model offline: chưa tải. Không tải thì chỉ dịch bằng Gemini.")
+            self.model_btn.pack(side="left", padx=(8, 0))
+        else:
+            self.model_status.configure(text="Model offline: ✓ đã tải", foreground=OK)
+        f.grid(row=self.row, column=0, columnspan=3, sticky="w", padx=(4, 0), pady=(0, 4))
+        self.row += 1
 
         # --- vocabulary
         section("📝 Tên riêng, thuật ngữ (cách nhau bằng dấu phẩy)")
@@ -212,11 +219,60 @@ class Settings(tk.Toplevel):
         ttk.Button(f, text="Chọn…", command=self._pick_dir).pack(side="left", padx=(6, 0))
         field("Thư mục", f, "Có thể chọn thư mục Google Drive để tự đồng bộ.")
 
-    def _want_models(self):
-        """Undo "Không tải": the start window shows the download offer again."""
+    def _download_models(self):
+        from .models import install
+        self.model_btn.configure(state="disabled")
+
+        def say(text, color=DIM):
+            self.after(0, lambda: self.model_status.configure(text=text, foreground=color))
+
+        def run():
+            try:
+                install(say)
+            except Exception as e:
+                say(f"Tải lỗi: {e}", BAD)
+                self.after(0, lambda: self.model_btn.configure(state="normal"))
+                return
+            c = load_cfg()
+            c.pop("offline_models", None)
+            c["offline_translation"] = True
+            save_cfg(c)
+            self.after(0, lambda: (self.flags["offline_translation"].set(True), self.model_btn.pack_forget()))
+            say("Model offline: ✓ đã tải", OK)
+            self.after(0, self.on_saved)
+        threading.Thread(target=run, daemon=True).start()
+
+    # --- move settings to another computer (config.json is not in git: it holds the keys)
+    PORTABLE_SKIP = ("device", "transcript_dir", "offline_models")  # differ per computer
+
+    def _export(self):
+        from tkinter import messagebox
+        p = filedialog.asksaveasfilename(parent=self, defaultextension=".json", initialfile="live-caption-settings.json",
+                                         filetypes=[("JSON", "*.json")])
+        if not p:
+            return
+        with_keys = messagebox.askyesno("Xuất cài đặt", "Kèm luôn API key?\n\nCó: máy mới khỏi nhập lại key, nhưng phải "
+                                        "giữ file này cẩn thận (đừng gửi ai, đừng đưa lên git).\nKhông: chỉ xuất từ riêng "
+                                        "và tuỳ chỉnh.", parent=self)
+        c = {k: v for k, v in load_cfg().items()
+             if k not in self.PORTABLE_SKIP and (with_keys or not k.endswith("_api_key"))}
+        Path(p).write_text(json.dumps(c, ensure_ascii=False, indent=2), encoding="utf-8")
+        messagebox.showinfo("Xuất cài đặt", f"Đã lưu: {p}", parent=self)
+
+    def _import(self):
+        from tkinter import messagebox
+        p = filedialog.askopenfilename(parent=self, filetypes=[("JSON", "*.json")])
+        if not p:
+            return
+        try:
+            new = json.loads(Path(p).read_text(encoding="utf-8"))
+        except Exception as e:
+            messagebox.showerror("Nhập cài đặt", f"File không đọc được: {e}", parent=self)
+            return
         c = load_cfg()
-        c.pop("offline_models", None)
+        c.update({k: v for k, v in new.items() if k not in self.PORTABLE_SKIP and (v or not k.endswith("_api_key"))})
         save_cfg(c)
+        messagebox.showinfo("Nhập cài đặt", "Đã nhập. Mở lại Cài đặt để xem.", parent=self)
         self.on_saved()
         self.destroy()
 

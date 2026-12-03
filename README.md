@@ -33,6 +33,10 @@ Lấy API key cho engine bạn chọn, dán vào `config.json` hoặc đặt bi�
 | **groq** | https://console.groq.com/keys | Miễn phí, tối đa 8 giờ/ngày | Chữ hiện sau khi người nói ngừng 1–3 s |
 | **local** | Không cần key | Miễn phí, chạy offline | Máy i5-3330 trễ 3–12 s, sai vài từ, chỉ để dự phòng |
 
+**Chuyển sang máy mới:** code (gồm mọi chỉnh sửa, cải tiến) nằm trên git. Model offline thì tải lại bằng nút trong app.
+Riêng `config.json` (từ riêng Họp/Game, tuỳ chỉnh, key) không lên git: vào Cài đặt → **Xuất cài đặt…** ở máy cũ,
+rồi **Nhập…** ở máy mới. Nếu chọn kèm key thì giữ file đó cẩn thận, đừng đưa lên git.
+
 **Model offline** (không bắt buộc, khoảng 400 MB, không có trong git). Lần đầu mở app, màn hình chính hỏi
 **Tải model offline** hoặc **Không tải, dùng Gemini**. Không tải thì app dịch hoàn toàn bằng Gemini (bản dịch
 đầu chậm hơn khoảng 1 s, engine `offline` không dùng được). Đổi ý sau: Cài đặt → Tải…

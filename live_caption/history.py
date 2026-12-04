@@ -48,7 +48,9 @@ class History:
         t.tag_configure("wait", foreground=theme["vi_tail"], font=(font_vi, 13))
         # read-only but selectable: block typing, keep copy
         t.bind("<Key>", lambda e: None if (e.state & 0x4 and e.keysym.lower() in ("c", "a")) else "break")
-        self.ids = []          # line ids in order
+        self.ids = []          # line ids that have an entry (shown once translated)
+        self.en = {}           # line id -> English text (kept until its translation arrives)
+        self.joined = {}       # entry id -> line ids translated together with it (merged by the engine)
         self._auto = 0         # ids for engines without line ids
         self.visible = False
         w.withdraw()
@@ -57,56 +59,80 @@ class History:
     def toggle(self):
         self.hide() if self.visible else self.show()
 
+    GEOMETRY_FILE = None  # set from the overlay (next to config.json)
+
     def show(self):
         if not self.win.winfo_ismapped():
-            r = self.o.root
-            r.update_idletasks()
-            x = r.winfo_x() + r.winfo_width() + 8
-            if x + 440 > r.winfo_screenwidth():
-                x = max(0, r.winfo_x() - 448)
-            self.win.geometry(f"440x{max(420, r.winfo_height())}+{x}+{r.winfo_y()}")
+            # A tall window of its own: the last size/place, else the right edge of the screen, full height.
+            g = None
+            try:
+                g = self.GEOMETRY_FILE.read_text(encoding="utf-8").strip() if self.GEOMETRY_FILE else None
+            except OSError:
+                pass
+            if not g:
+                sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+                g = f"460x{sh - 120}+{sw - 480}+20"
+            self.win.geometry(g)
         self.win.deiconify()
         self.o._dark_frame_of(self.win)
         self.visible = True
         self.text.see("end")
 
     def hide(self):
+        self.save_geometry()
         self.win.withdraw()
         self.visible = False
+
+    def save_geometry(self):
+        try:
+            if self.GEOMETRY_FILE and self.win.winfo_ismapped():
+                self.GEOMETRY_FILE.write_text(self.win.geometry(), encoding="utf-8")
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ content
     def _following(self):
         return self.text.yview()[1] >= 0.995
 
+    def _replace(self, tag, text, tags):
+        r = self.text.tag_ranges(tag)
+        if r:
+            self.text.delete(r[0], r[1])
+            self.text.insert(r[0], text, tags)
+
+    def _en_text(self, line):
+        """English of an entry: its line plus the lines translated together with it."""
+        return " ".join(t for t in [self.en.get(line, "")] + [self.en.get(i, "") for i in self.joined.get(line, [])] if t)
+
     def set_en(self, line, text):
-        follow = self._following()
+        """English of a line. Kept aside until the line is translated; an entry that already exists
+        (a line fixed by the second listening pass) is updated in place."""
+        self.en[line] = text.strip()
+        owner = line if line in self.ids else next((p for p, js in self.joined.items() if line in js), None)
+        if owner is not None:
+            self._replace(f"en{owner}", self._en_text(owner), ("en", f"en{owner}"))
+
+    def set_vi(self, line, text):
+        """The entry appears once the line is translated; a better translation later replaces it."""
+        text = text.strip()
         t = self.text
+        follow = self._following()
+        if not text:
+            # translated together with the line before it: its English joins that entry
+            prev = max((i for i in self.ids if i < line), default=None)
+            if prev is not None and line not in self.ids and line not in self.joined.get(prev, []):
+                self.joined.setdefault(prev, []).append(line)
+                self._replace(f"en{prev}", self._en_text(prev), ("en", f"en{prev}"))
+            return
         if line in self.ids:
-            r = t.tag_ranges(f"en{line}")
-            if r:
-                t.delete(r[0], r[1])
-                t.insert(r[0], text.strip(), ("en", f"en{line}"))
+            self._replace(f"vi{line}", text, ("vi", f"vi{line}"))
         else:
             self.ids.append(line)
             t.insert("end", time.strftime("%H:%M:%S") + "\n", "time")
-            t.insert("end", text.strip(), ("en", f"en{line}"))
+            t.insert("end", self._en_text(line), ("en", f"en{line}"))
             t.insert("end", "\n")
-            t.insert("end", "…", ("wait", f"vi{line}"))
+            t.insert("end", text, ("vi", f"vi{line}"))
             t.insert("end", "\n")
-        if follow:
-            t.see("end")
-
-    def set_vi(self, line, text):
-        if line not in self.ids:
-            self.set_en(line, "")
-        t = self.text
-        r = t.tag_ranges(f"vi{line}")
-        if not r:
-            return
-        follow = self._following()
-        t.delete(r[0], r[1])
-        # "" = this line was translated together with the one above (merged by the engine)
-        t.insert(r[0], text.strip() or "↑ dịch chung với câu trên", ("vi" if text.strip() else "wait", f"vi{line}"))
         if follow:
             t.see("end")
 
@@ -116,9 +142,11 @@ class History:
         self.set_en(self._auto, text)
 
     def add_plain_vi(self, text):
-        if self.ids:
-            self.set_vi(self.ids[-1], text)
+        if self._auto in self.en:
+            self.set_vi(self._auto, text)
 
     def clear(self):
         self.text.delete("1.0", "end")
         self.ids.clear()
+        self.en.clear()
+        self.joined.clear()

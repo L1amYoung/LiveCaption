@@ -83,9 +83,18 @@ class Overlay:
             r.geometry(f"{w}x{h}+{x}+{y}")
         r.minsize(420, 160)
 
-        self.status = tk.Label(r, text="Đang kết nối…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
+        top = tk.Frame(r, bg=THEME["bg"])
+        top.pack(fill="x", padx=28, pady=(12, 6))
+        # A visible way to the history window (Ctrl+H was easy to miss)
+        self.hist_btn = tk.Label(top, text="☰  Lịch sử", bg="#2c2723", fg=THEME["en"], font=(FONT, 9),
+                                 padx=12, pady=3, cursor="hand2")
+        self.hist_btn.pack(side="right")
+        self.hist_btn.bind("<Button-1>", lambda e: self.history.toggle())
+        self.hist_btn.bind("<Enter>", lambda e: self.hist_btn.configure(fg=THEME["vi"]))
+        self.hist_btn.bind("<Leave>", lambda e: self.hist_btn.configure(fg=THEME["en"]))
+        self.status = tk.Label(top, text="Đang kết nối…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
                                font=(FONT, 9))
-        self.status.pack(fill="x", padx=28, pady=(14, 6))
+        self.status.pack(side="left", fill="x", expand=True)
         self.en = self._text(self._en_font(), THEME["en"], height=int(cfg.get("english_lines", 4)), live=THEME["en_live"], old=THEME["en_old"])
         self.rule = tk.Frame(r, height=1, bg=THEME["rule"])
         self.vi = self._text(self._vi_font(), THEME["vi"], height=6, live=THEME["vi_live"], old=THEME["vi_old"], spacing=(4, 7, 12))
@@ -105,9 +114,12 @@ class Overlay:
         r.bind("<Control-g>", lambda e: self._toggle_mode())
         r.bind("<Control-k>", lambda e: self._cycle_topic())
         from .history import History
+        History.GEOMETRY_FILE = self.GEOMETRY_FILE.with_name(".history_geometry")
         self.history = History(self, THEME, FONT, FONT_VI)
         self._has_line_ids = False  # engines with line ids send en_line/vi_line pairs for the history
         r.bind("<Control-h>", lambda e: self.history.toggle())
+        if cfg.get("history_open"):
+            r.after(300, self.history.show)  # Cài đặt › Hiển thị › Mở khung lịch sử khi bắt đầu
         self._show_mode()
         r.bind("<Escape>", lambda e: self.close())
         r.protocol("WM_DELETE_WINDOW", self.close)
@@ -339,7 +351,7 @@ class Overlay:
     # The caption box shows only the newest sentences, large; everything said is in the History panel
     # (Ctrl+H). 03/12/2026 user: the box was a wall of text, hard to read; dimming old text made
     # re-reading inconvenient, so old text moved to its own panel instead.
-    MAIN_EN, MAIN_VI = 3, 4  # finished sentences kept in each box (plus the live words)
+    MAIN_EN, MAIN_VI = 2, 2  # finished sentences kept in each box (plus the live words); 4 overflowed the box
 
     def _flow_tokens(self, items, partial="", tail=""):
         """Tokens of the running text (finished pieces, then the live words on the same line)."""
@@ -512,6 +524,7 @@ class Overlay:
             self.GEOMETRY_FILE.write_text(self.root.geometry(), encoding="utf-8")  # remember size/position
         except Exception:
             pass
+        self.history.save_geometry()
         try:
             self.on_close()
         finally:

@@ -15,7 +15,10 @@ const LISTEN_TOGGLES = [
   ["summarize_on_exit", "Biên bản tiếng Việt", "Tóm tắt, quyết định, việc cần làm"],
   ["offline_translation", "Bản dịch tạm trên máy", "Hiện nhanh trong lúc chờ Gemini"],
 ];
-const DISPLAY_TOGGLES = [["show_english", "Hiện dòng tiếng Anh", "Bấm Ctrl+E để ẩn/hiện khi đang chạy"]];
+const DISPLAY_TOGGLES = [
+  ["show_english", "Hiện dòng tiếng Anh", "Bấm Ctrl+E để ẩn/hiện khi đang chạy"],
+  ["history_open", "Mở khung lịch sử khi bắt đầu", "Cửa sổ dài riêng, thêm từng câu sau khi dịch xong (nút Lịch sử hoặc Ctrl+H)"],
+];
 const THEMES = [["auto", "Theo Windows"], ["light", "Sáng"], ["dark", "Tối"]];
 
 let state = null;      // last state from Python

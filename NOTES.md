@@ -341,3 +341,5 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.
 2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.
+
+- 04/12: đăng Release v1.0.0 (LiveCaption.zip 66 MB) lên GitHub; repo đang PUBLIC. Đăng lại: build, dọn dist, zip, rồi tạo release mới qua GitHub API (token từ git credential manager, không có gh CLI).

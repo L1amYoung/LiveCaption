@@ -14,7 +14,8 @@ không cần quyền admin của bên Singapore.
 
 ## 1. Cài đặt
 
-**Cách 1, không cần Python:** tải `LiveCaption.zip` (bản .exe), giải nén, double-click `LiveCaption.exe`.
+**Cách 1, không cần Python:** tải [`LiveCaption.zip`](https://github.com/L1amYoung/LiveCaption/releases/latest/download/LiveCaption.zip)
+(bản .exe, mục [Releases](https://github.com/L1amYoung/LiveCaption/releases)), giải nén, double-click `LiveCaption.exe`.
 
 **Cách 2, từ mã nguồn này** (Code › Download ZIP, hoặc `git clone`): double-click **`run.bat`**. Không cần gõ lệnh gì:
 - chưa có Python → tự cài Python 3.12 (winget);

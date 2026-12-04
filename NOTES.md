@@ -328,7 +328,15 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
 - Overlay Tk: màu than ấm/ngà, font Be Vietnam Pro (nạp riêng bằng AddFontResourceExW), thanh tiêu đề tối, bo góc.
 - Icon riêng (`tools/make_icon.py` → `ui/icon.ico`) cho mọi cửa sổ + shortcut; `winapp.set_app_id()` đặt
   AppUserModelID "LiveCaption.App" để taskbar không gộp/hiện icon Python.
-- Còn lại: đóng gói `.exe` (PyInstaller) cho máy chưa có Python; launcher Tk cũ giữ làm dự phòng.
+- Launcher Tk cũ giữ làm dự phòng.
+
+## Bản .exe (04/12)
+- `tools\build_exe.bat` → `dist\LiveCaption\LiveCaption.exe` (thư mục 164 MB, zip 63 MB). Build trong venv sạch
+  `.venv-build` chỉ với requirements.txt: build từ Python thường gom cả torch/OpenCV/scipy → 1.2 GB.
+- Bản exe: dữ liệu (config.json, models/, transcripts/, logs/) nằm CẠNH exe (`app.ROOT` = thư mục exe khi frozen);
+  UI/font/icon/config.example.json nằm trong gói. Bỏ bước pip khi frozen. Phiên phụ đề = `LiveCaption.exe --session meeting`.
+- Đã test: exe mở lần đầu → vào thẳng Cài đặt › Kết nối (chưa có key), tự tải model (Argos xong), phiên phụ đề mở được.
+- Trước khi zip gửi người khác: xoá config.json (có key!), logs, models, transcripts trong dist (đã làm cho zip hiện tại).
 
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.

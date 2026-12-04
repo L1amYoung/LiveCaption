@@ -79,7 +79,7 @@ def install_webview2(say):
 
 def ensure() -> bool:
     """Install what is missing. Returns True when the HTML start window can be used."""
-    pkgs = missing_packages()
+    pkgs = [] if getattr(sys, "frozen", False) else missing_packages()  # the .exe bundles them
     need_wv2 = not webview2_installed()
     if not pkgs and not need_wv2:
         return True

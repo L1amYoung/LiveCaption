@@ -10,13 +10,12 @@ Accuracy is lower than Gemini (tested 02/12/2026: 23-33% word errors vs 2-10%, n
 import queue
 import threading
 import time
-from pathlib import Path
 
 import numpy as np
 
 from .audio import AutoGain
 
-ROOT = Path(__file__).resolve().parent.parent
+from .app import ROOT  # user data folder (repo, or next to LiveCaption.exe)
 SHERPA_DIR = "models/sherpa-onnx-streaming-zipformer-en-2023-06-26"
 PREFIX = "epoch-99-avg-1-chunk-16-left-128.int8.onnx"
 

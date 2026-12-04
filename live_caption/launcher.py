@@ -26,8 +26,12 @@ STYLES = {"fast": "Nhanh (~0.9 s, đuôi hay đổi)", "balanced": "Cân bằng 
 
 
 def load_cfg() -> dict:
-    if not CONFIG.exists() and (ROOT / "config.example.json").exists():
-        shutil.copy(ROOT / "config.example.json", CONFIG)
+    if not CONFIG.exists():
+        # repo: next to the code; LiveCaption.exe: bundled inside it
+        for example in (ROOT / "config.example.json", Path(__file__).resolve().parent.parent / "config.example.json"):
+            if example.exists():
+                shutil.copy(example, CONFIG)
+                break
     return json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
 
 

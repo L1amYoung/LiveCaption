@@ -18,7 +18,9 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# Folder for user data (config.json, models/, transcripts/, logs/): the repo folder, or the folder of
+# LiveCaption.exe when packaged with PyInstaller (bundled files live elsewhere, in a read-only temp dir).
+ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 
 
 def load_config(path: Path) -> dict:

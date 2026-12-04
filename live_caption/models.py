@@ -78,6 +78,8 @@ def prune():
 def packages_missing() -> list:
     """Python packages the offline parts need (installed with requirements.txt)."""
     import importlib.util
+    if getattr(sys, "frozen", False):
+        return []  # bundled in LiveCaption.exe
     return [p for p in ("sherpa_onnx", "ctranslate2", "sentencepiece") if importlib.util.find_spec(p) is None]
 
 

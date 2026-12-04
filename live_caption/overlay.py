@@ -401,7 +401,8 @@ class Overlay:
                 self._vi_min_id = max(self._vi_min_id, k)
                 del self.vi_lines[k]
 
-    GEOMETRY_FILE = __import__("pathlib").Path(__file__).resolve().parent.parent / ".window_geometry"
+    from .app import ROOT as _ROOT
+    GEOMETRY_FILE = _ROOT / ".window_geometry"
 
     def _load_geometry(self):
         try:

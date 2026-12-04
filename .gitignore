@@ -7,3 +7,6 @@ models/
 *.wav
 .recording_*
 logs/
+build/
+dist/
+.venv-build/

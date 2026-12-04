@@ -162,8 +162,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         self._rec = None
         self.recording_path = None
         if cfg.get("accurate_transcript", True) and cfg.get("deepgram_api_key"):
-            from pathlib import Path
-            folder = Path(__file__).resolve().parent.parent / cfg.get("transcript_dir", "transcripts")
+            from .app import ROOT
+            folder = ROOT / cfg.get("transcript_dir", "transcripts")
             folder.mkdir(parents=True, exist_ok=True)
             self.recording_path = folder / f".recording_{time.strftime('%Y%m%d_%H%M%S')}.pcm"
             self._rec = open(self.recording_path, "wb")
@@ -181,10 +181,10 @@ class GeminiStableEngine(GeminiLiveEngine):
     def start(self):
         # Load the offline model here (start() runs off the UI thread; first load ~9 s from disk).
         if self.fast is None and self.cfg.get("offline_translation", True):
-            from pathlib import Path
             from .translate import make_offline_translator
             try:
-                self.fast = make_offline_translator(self.cfg, Path(__file__).resolve().parent.parent)
+                from .app import ROOT
+                self.fast = make_offline_translator(self.cfg, ROOT)
             except Exception as e:
                 self.emit("error", f"Offline translator not loaded: {e}")
             if self.fast is not None:

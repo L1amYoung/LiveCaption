@@ -46,3 +46,20 @@ mỗi lần họp. App desktop của mình nghe qua loopback nên không gặp g
 - SonicMeet và Interpreter gửi analytics lên PostHog. Âm thanh họp đi qua server của bên thứ ba.
 - Live Caption Translator chỉ gọi thẳng tới nhà cung cấp mà bạn nhập key, ít rủi ro nhất.
   Nếu muốn dùng extension có sẵn thay vì app, đây là lựa chọn nên thử.
+
+## Phân tích thêm (04/12/2026): Zestly, Tolkora, Open Translator
+
+Cách làm như trên: tải CRX / trang công khai, đọc code tĩnh, KHÔNG cài hay chạy.
+
+| App | Nghe gì | Dịch bằng | Vì sao "nhanh" | Đáng học |
+|---|---|---|---|---|
+| **Zestly** (Chrome, v1.1.0, 39 MB) | Chủ yếu **OCR màn hình** (PaddleOCR onnx chạy trong trình duyệt, có model manga/Hàn/Cyrillic); có "Live translation" theo vùng màn hình. Phần giọng nói: Whisper/PhoWhisper-vi/Moonshine chạy local (transformers.js, WebGPU) hoặc cloud (OpenAI gpt-4o-mini-transcribe, Groq whisper-large-v3-turbo), cắt theo đoạn vài giây | Google Translate web, **Microsoft Edge translate** (miễn phí, không key), MyMemory, Yandex, hoặc LLM (OpenAI, Gemini, Anthropic, DeepSeek, Groq, OpenRouter, Ollama…) | Video đã có phụ đề cứng → đọc chữ có sẵn, không phải nghe | OCR vùng phụ đề cho **game** (lời thoại có sẵn trên màn hình); MT miễn phí nhanh cho bản nháp |
+| **Tolkora** (Chrome/Edge/Firefox/iPhone, v0.12.3, người Việt làm) | `mse-tap.js` móc `SourceBuffer.appendBuffer` → lấy **âm thanh video ngay khi trình duyệt tải về, trước khi phát** | Máy chủ riêng `api.tolkora.com/v1/translate` (không lộ nhà cung cấp) | **Dịch trước đoạn sắp phát** (lead/ahead) — chỉ được với video web; livestream: "sub hiện sau vài giây" | Song ngữ; tên riêng nhất quán cả video (Hán Việt); bảng lời thoại: tìm, bấm giờ để tua, tải .srt; cửa sổ nổi (Document PiP); che dòng dịch để học; **thuyết minh TTS, tiếng gốc tự nhỏ lại** |
+| **Open Translator** (EaV Inc., Mac/iOS/Android, không có Windows) | Âm thanh máy (Mac) / micro | Cloud (không ghi rõ) | — | Nhãn người nói chạy trên máy; **MCP cho AI agent** (Claude Code đọc transcript → tóm tắt, việc cần làm); 15 credit miễn phí/ngày; nhân bản giọng |
+
+Không phân tích được: **Saydi** (chỉ có app iOS, dịch giọng nói ↔ giọng nói), **"Screen GOATed"** (không tìm thấy).
+
+Kết luận cho app này (họp + game, nghe loa, thời gian thực):
+- Thủ thuật "dịch trước" của Tolkora không áp dụng được cho họp/game (không có âm thanh tương lai).
+- Cảm giác nhanh hơn chỉ còn cách **dịch luôn phần đang nói** (bản nháp liên tục, bản chốt thay vào) — cần billing Gemini — hoặc engine dịch theo luồng (Soniox).
+- Tính năng nên lấy: xuất .srt + tìm + bấm giờ trong Lịch sử; tên riêng nhất quán; thuyết minh TTS có hạ tiếng gốc; OCR phụ đề game; MCP để Claude Code đọc transcript.

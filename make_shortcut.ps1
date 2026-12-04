@@ -9,7 +9,7 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $s.TargetPath = $pyw
 $s.Arguments = "-m live_caption.launcher"
 $s.WorkingDirectory = $here
-$s.IconLocation = "$env:SystemRoot\System32\imageres.dll,109"
+$s.IconLocation = (Join-Path $here "live_caption\ui\icon.ico")
 $s.Description = "Live Caption EN -> VI"
 $s.Save()
 Write-Output "Shortcut: $lnk"

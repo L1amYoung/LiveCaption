@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Caption</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<!-- ===================== start window ===================== -->
+<main id="home">
+  <div class="home">
+    <header class="top">
+      <span class="brand">live caption</span>
+      <nav class="row" aria-label="Liên kết">
+        <button type="button" class="pill ghost" data-act="transcripts">Transcript</button>
+        <button type="button" class="pill soft" data-act="settings">Cài đặt</button>
+      </nav>
+    </header>
+
+    <div class="greet">
+      <h1 id="greeting">Xin chào.</h1>
+      <p>Hôm nay bạn muốn nghe gì?</p>
+    </div>
+
+    <div class="modes">
+      <button type="button" class="mode meet" data-start="meeting">
+        <svg aria-hidden="true" width="56" height="28" viewBox="0 0 56 28" fill="none" stroke-width="2" stroke-linecap="round"><path d="M2 14h4M10 8v12M16 4v20M22 10v8M28 6v16M34 11v6M40 7v14M46 12v4M52 14h2"/></svg>
+        <span class="name">Họp &amp; trò chuyện</span>
+        <span class="sub">Dịch lịch sự, có biên bản sau buổi họp</span>
+      </button>
+      <button type="button" class="mode game" data-start="game">
+        <svg aria-hidden="true" width="56" height="28" viewBox="0 0 56 28" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6h44a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4v-8a4 4 0 0 1 4-4zM12 14h8M16 10v8M38 12h.01M44 16h.01"/></svg>
+        <span class="name">Chơi game</span>
+        <span class="sub">Phụ đề lời thoại, giữ giọng nhân vật</span>
+      </button>
+    </div>
+
+    <div class="topics">
+      <span class="label" id="topic-label">Chủ đề cuộc họp</span>
+      <div class="row" role="radiogroup" aria-labelledby="topic-label" id="topics"></div>
+      <p class="hint" id="topic-hint"></p>
+    </div>
+
+    <div class="status">
+      <div class="callout" id="need-keys" hidden>
+        <span>Còn thiếu key để bắt đầu. Lấy key miễn phí mất khoảng 2 phút.</span>
+        <button type="button" class="pill primary" data-act="keys">Nhập key</button>
+      </div>
+      <div id="model-box" hidden>
+        <div class="state"><span class="dot"></span><span id="model-text">Đang tải bản dịch trên máy…</span></div>
+        <div class="bar" style="margin-top: 8px"><i id="model-bar"></i></div>
+      </div>
+      <div class="state" id="ready"><span class="dot" id="ready-dot"></span><span id="ready-text"></span></div>
+    </div>
+  </div>
+</main>
+
+<!-- ===================== settings ===================== -->
+<section id="settings" hidden>
+  <nav class="nav" aria-label="Mục cài đặt">
+    <span class="brand">live caption</span>
+    <h2>Cài đặt</h2>
+    <a data-jump="s-keys" class="on">Kết nối</a>
+    <a data-jump="s-listen">Nghe &amp; dịch</a>
+    <a data-jump="s-words">Từ riêng</a>
+    <a data-jump="s-display">Hiển thị</a>
+    <a data-jump="s-files">Lưu &amp; chuyển máy</a>
+    <a class="back" data-act="home">← Quay lại</a>
+  </nav>
+
+  <div class="pane">
+    <div class="scroll" id="scroll">
+
+      <section class="card" id="s-keys">
+        <h3>Kết nối</h3>
+        <p class="lead">Key được giữ trên máy này. App cần 2 key, đều có gói miễn phí.</p>
+        <ol class="guide" id="key-guide">
+          <li><b>Deepgram</b> (nghe tiếng Anh): mở <a data-link="https://console.deepgram.com/signup">console.deepgram.com</a>, đăng ký bằng email → mục <i>API Keys</i> → <i>Create a New API Key</i> → copy dán vào ô dưới. Có sẵn $200 dùng thử.</li>
+          <li><b>Gemini</b> (dịch, biên bản): mở <a data-link="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>, đăng nhập Google → <i>Create API key</i> → copy dán vào ô dưới.</li>
+          <li>Bấm <b>Kiểm tra</b> cho từng key, thấy “Hợp lệ” là xong, rồi bấm <b>Lưu thay đổi</b>.</li>
+        </ol>
+        <div class="field">
+          <label for="k-deepgram">Deepgram · nghe tiếng Anh</label>
+          <div class="line">
+            <input class="input" id="k-deepgram" type="password" autocomplete="off" spellcheck="false" placeholder="Dán key Deepgram">
+            <button type="button" class="pill" data-show="k-deepgram">Hiện</button>
+            <button type="button" class="pill" data-test="deepgram">Kiểm tra</button>
+            <span class="result" id="r-deepgram"></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="k-gemini">Gemini · dịch và viết biên bản</label>
+          <div class="line">
+            <input class="input" id="k-gemini" type="password" autocomplete="off" spellcheck="false" placeholder="Dán key Gemini">
+            <button type="button" class="pill" data-show="k-gemini">Hiện</button>
+            <button type="button" class="pill" data-test="gemini">Kiểm tra</button>
+            <span class="result" id="r-gemini"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="s-listen">
+        <h3>Nghe &amp; dịch</h3>
+        <div class="grid2">
+          <div class="field">
+            <label for="f-engine">Cách nghe</label>
+            <select class="input" id="f-engine"></select>
+          </div>
+          <div class="field">
+            <label for="f-device">Nghe từ</label>
+            <select class="input" id="f-device"></select>
+          </div>
+        </div>
+        <div class="toggles" id="toggles"></div>
+        <div class="note" id="model-note"></div>
+      </section>
+
+      <section class="card" id="s-words">
+        <h3>Từ riêng</h3>
+        <p class="lead">Tên người, dự án, thuật ngữ. Cách nhau bằng dấu phẩy. Giúp nghe và dịch đúng.</p>
+        <div class="grid2">
+          <div class="field">
+            <label for="f-vocab">Khi họp</label>
+            <textarea class="input" id="f-vocab" rows="3"></textarea>
+          </div>
+          <div class="field">
+            <label for="f-gvocab">Khi chơi game</label>
+            <textarea class="input" id="f-gvocab" rows="3" placeholder="Tên nhân vật, địa danh…"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="s-display">
+        <h3>Hiển thị</h3>
+        <div class="field">
+          <span class="label" id="theme-label">Giao diện</span>
+          <div class="row" role="radiogroup" aria-labelledby="theme-label" id="themes"></div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label class="rlabel" for="f-font">Cỡ chữ phụ đề <b id="v-font"></b></label>
+            <input type="range" id="f-font" min="12" max="40" step="1">
+          </div>
+          <div class="field">
+            <label class="rlabel" for="f-opacity">Độ đậm nền <b id="v-opacity"></b></label>
+            <input type="range" id="f-opacity" min="85" max="100" step="1">
+          </div>
+        </div>
+        <div class="field">
+          <span class="label" id="draft-label">Bản dịch tạm</span>
+          <div class="row" role="radiogroup" aria-labelledby="draft-label" id="drafts"></div>
+        </div>
+        <div class="toggles" id="toggles2"></div>
+      </section>
+
+      <section class="card" id="s-files">
+        <h3>Lưu &amp; chuyển máy</h3>
+        <div class="field">
+          <label for="f-tdir">Lưu transcript vào</label>
+          <div class="line">
+            <input class="input" id="f-tdir" type="text" spellcheck="false">
+            <button type="button" class="pill" data-act="pickdir">Chọn…</button>
+          </div>
+        </div>
+        <p class="hint">Qua máy mới? Bấm “Xuất cài đặt” ở máy cũ rồi “Nhập” ở máy mới: từ riêng và tuỳ chỉnh sẽ đi theo.</p>
+      </section>
+    </div>
+
+    <footer class="foot">
+      <button type="button" class="pill ghost" data-act="export">Xuất cài đặt</button>
+      <button type="button" class="pill ghost" data-act="import">Nhập</button>
+      <span class="spacer"></span>
+      <button type="button" class="pill ghost" data-act="home">Huỷ</button>
+      <button type="button" class="pill primary" data-act="save">Lưu thay đổi</button>
+    </footer>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

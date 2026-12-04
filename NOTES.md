@@ -317,6 +317,19 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   - **Máy chưa có cả Python → làm bản `.exe`** (PyInstaller, gói sẵn Python + thư viện + font; model tải lần đầu).
     Người dùng đã đồng ý hướng này (03/12). Phát hành bằng file zip/installer + shortcut Desktop.
 
+## UI mới đã làm (04/12 sáng)
+- `live_caption/ui/` (index.html, app.css, app.js, fonts, icon) + `webui.py` (pywebview, class `Api`): màn hình chính
+  và Cài đặt giống mockup, sáng/tối theo Windows hoặc theo chọn (thanh tiêu đề Windows đổi theo qua DWM).
+  Chưa có key → mở thẳng Cài đặt › Kết nối, có hướng dẫn lấy key từng bước. Model offline tự tải ngầm, có thanh %.
+- Phiên phụ đề chạy tiến trình con `launcher --session meeting|game`; cửa sổ chính ẩn khi chạy, hiện lại khi xong
+  (đã test: ẩn khi chạy, hiện lại sau khi phiên kết thúc). Phiên con luôn ghi log vào `logs/live-caption.log`.
+- `bootstrap.py`: mỗi lần mở kiểm tra thư viện (requirements.txt) + WebView2, thiếu thì tự cài với cửa sổ
+  "Đang chuẩn bị lần đầu…" (không có cmd). `run.bat`: chưa có Python thì tự cài qua winget.
+- Overlay Tk: màu than ấm/ngà, font Be Vietnam Pro (nạp riêng bằng AddFontResourceExW), thanh tiêu đề tối, bo góc.
+- Icon riêng (`tools/make_icon.py` → `ui/icon.ico`) cho mọi cửa sổ + shortcut; `winapp.set_app_id()` đặt
+  AppUserModelID "LiveCaption.App" để taskbar không gộp/hiện icon Python.
+- Còn lại: đóng gói `.exe` (PyInstaller) cho máy chưa có Python; launcher Tk cũ giữ làm dự phòng.
+
 ## Việc còn lại
 1. Người dùng: bật billing (quyền riêng tư và quota), rồi dùng thử trong họp thật và bổ sung `vocabulary`.
 2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.

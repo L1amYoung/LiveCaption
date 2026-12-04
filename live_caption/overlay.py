@@ -15,12 +15,29 @@ import time
 import tkinter as tk
 
 TICK_MS = 40  # screen refresh; the typewriter reveals about one word per tick
+# Warm charcoal + ivory, as in the design (claude.ai/artifact/KiR9n8s4d6w6RSfXn9EdLV, "Phụ đề · Họp").
 THEME = {
-    "bg": "#0f1216", "rule": "#3a4654", "status": "#66717e",
-    "en": "#a9b3bf", "en_live": "#7d9bbd",
-    "vi": "#f3f5f8", "vi_live": "#9cc3ee", "vi_tail": "#64809e",
+    "bg": "#211d1a", "rule": "#3a342f", "status": "#9c9288",
+    "en": "#a39a90", "en_live": "#8a8178",
+    "vi": "#f3ede4", "vi_live": "#b9d0bd", "vi_tail": "#7f776f",
 }
-FONT = "Segoe UI"
+
+
+def _load_fonts():
+    """Be Vietnam Pro ships with the app (ui/fonts); register it for this process only."""
+    try:
+        import ctypes
+        from pathlib import Path
+        for p in (Path(__file__).resolve().parent / "ui" / "fonts").glob("BeVietnamPro-*.ttf"):
+            ctypes.windll.gdi32.AddFontResourceExW(str(p), 0x10, 0)  # FR_PRIVATE
+        return True
+    except Exception:
+        return False
+
+
+FONT = FONT_VI = "Segoe UI"
+if _load_fonts():
+    FONT, FONT_VI = "Be Vietnam Pro", "Be Vietnam Pro Medium"
 
 
 class Overlay:
@@ -42,9 +59,13 @@ class Overlay:
         self.show_en = bool(cfg.get("show_english", True))
         self.topmost = True
 
+        from .winapp import set_app_id, tk_icon
+        set_app_id()
         r = self.root = tk.Tk()
+        tk_icon(r)
         r.configure(bg=THEME["bg"])
         r.attributes("-topmost", True)
+        self._dark_frame()
         # Below ~0.85 the windows behind show through the letters and the captions become hard to
         # read (user report 03/12/2026 at 0.6), so the opacity is clamped.
         r.attributes("-alpha", max(0.85, min(1.0, float(cfg.get("opacity", 0.97)))))
@@ -62,7 +83,7 @@ class Overlay:
 
         self.status = tk.Label(r, text="starting…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
                                font=(FONT, 9))
-        self.status.pack(fill="x", padx=16, pady=(6, 2))
+        self.status.pack(fill="x", padx=28, pady=(14, 6))
         self.en = self._text(self._en_font(), THEME["en"], height=int(cfg.get("english_lines", 4)), live=THEME["en_live"])
         self.rule = tk.Frame(r, height=1, bg=THEME["rule"])
         self.vi = self._text(self._vi_font(), THEME["vi"], height=6, live=THEME["vi_live"])
@@ -90,22 +111,35 @@ class Overlay:
     def _en_font(self):
         return (FONT, max(9, self.vi_size - 5))
 
+    def _dark_frame(self):
+        """Dark title bar and rounded corners (Windows 11 DWM), to match the charcoal window."""
+        try:
+            import ctypes
+            self.root.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            for attr, val in ((20, 1), (33, 2)):  # DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE=round
+                v = ctypes.c_int(val)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+        except Exception:
+            pass
+
     def _vi_font(self):
-        return (FONT, self.vi_size, "bold")
+        # Medium weight (the design's 500) when the bundled font is there; bold Segoe UI otherwise.
+        return (FONT_VI, self.vi_size) if FONT_VI != "Segoe UI" else (FONT_VI, self.vi_size, "bold")
 
     def _pack(self):
         for wdg in (self.en, self.rule, self.vi):
             wdg.pack_forget()
         if self.show_en:
-            self.en.pack(fill="x", padx=16, pady=(0, 8))
-            self.rule.pack(fill="x", padx=16, pady=(0, 10))
-        self.vi.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+            self.en.pack(fill="x", padx=28, pady=(0, 10))
+            self.rule.pack(fill="x", padx=28, pady=(0, 12))
+        self.vi.pack(fill="both", expand=True, padx=28, pady=(0, 18))
 
     def _text(self, font, fg, height, live):
         # width=1: the box takes the window's width (a default 80-character box was wider than a
         # narrow window, so new words were cut off at the right edge and seemed to arrive late).
         t = tk.Text(self.root, height=height, width=1, wrap="word", bg=THEME["bg"], fg=fg, font=font, bd=0,
-                    highlightthickness=0, cursor="arrow", spacing1=2, spacing2=3, spacing3=6)
+                    highlightthickness=0, cursor="arrow", spacing1=3, spacing2=4, spacing3=8)
         t.tag_configure("partial", foreground=live)
         t.tag_configure("tail", foreground=THEME["vi_tail"])  # words still being heard: may still change
         t.configure(state="disabled")

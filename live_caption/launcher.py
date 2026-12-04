@@ -17,9 +17,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, ttk
 
-import requests
-
-from .app import ENGINES, MODES, ROOT
+from .app import ENGINES, MODES, ROOT  # app.py imports only the standard library at the top
 
 CONFIG = ROOT / "config.json"
 BG, CARD, FG, DIM, ACCENT, OK, BAD = "#1c1c1c", "#2b2b2b", "#f2f2f2", "#9a9a9a", "#57c8ff", "#6ccb5f", "#ff99a4"  # Sun Valley dark
@@ -41,6 +39,7 @@ def test_key(kind: str, key: str) -> tuple[bool, str]:
     """Cheap request that only checks the key (no audio, almost no cost)."""
     if not key:
         return False, "chưa nhập"
+    import requests  # imported here: on a fresh PC this module loads before bootstrap installs requests
     try:
         if kind == "deepgram":
             r = requests.get("https://api.deepgram.com/v1/projects", headers={"Authorization": f"Token {key}"}, timeout=10)
@@ -318,6 +317,8 @@ class Launcher:
         self.cfg = load_cfg()
         self.choice = None
         r = self.root = tk.Tk()
+        from .winapp import tk_icon
+        tk_icon(r)
         r.title("Live Caption EN → VI")
         r.configure(bg=BG)
         r.minsize(560, 420)  # height follows the content (the offline-model offer adds a block)
@@ -449,9 +450,10 @@ class Launcher:
 LOG = ROOT / "logs" / "live-caption.log"
 
 
-def _log_to_file():
-    """Started with pythonw (no console window): send prints and errors to logs/live-caption.log."""
-    if sys.stdout is not None and sys.stderr is not None:
+def _log_to_file(force=False):
+    """Started with pythonw (no console window), or as a caption session child (its stdout is
+    discarded): send prints and errors to logs/live-caption.log."""
+    if not force and sys.stdout is not None and sys.stderr is not None:
         return  # started from a console: keep printing there
     LOG.parent.mkdir(exist_ok=True)
     if LOG.exists() and LOG.stat().st_size > 2_000_000:
@@ -461,9 +463,33 @@ def _log_to_file():
     sys.stdout = sys.stderr = f
 
 
-def main():
-    _log_to_file()
+def main(argv=None):
+    """Start the app.
+
+    1. bootstrap: install missing Python packages / WebView2 (first run on a fresh PC).
+    2. HTML start window (webui.py); each caption session runs as a child process:
+       `launcher --session meeting|game`.
+    3. If the HTML window cannot be used (no WebView2), the older Tk start window below.
+    """
+    argv = sys.argv[1:] if argv is None else argv
+    _log_to_file(force=argv[:1] == ["--session"])
+    from .winapp import set_app_id
+    set_app_id()  # own taskbar button + icon, not Python's
     try:
+        if argv[:1] == ["--session"]:
+            from .app import main as run_app
+            run_app(["--mode", argv[1] if len(argv) > 1 else "meeting"])
+            return
+        from .bootstrap import ensure
+        if ensure():
+            try:
+                from .webui import run as run_webui
+                run_webui()
+                return
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                print("HTML start window failed: using the Tk one")
         while True:
             mode = Launcher().run()
             if not mode:

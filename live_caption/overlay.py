@@ -352,35 +352,72 @@ class Overlay:
     def _norm(tok):  # punctuation/case fixes ("Okay" -> "Okay,") count as the same word
         return "".join(c for c in tok.lower() if c.isalnum())
 
+    @staticmethod
+    def _insert_runs(widget, index, tokens):
+        """Insert tokens at a char offset, one call per run of same-colour words (one call per word took
+        seconds on a long meeting)."""
+        pos, run, run_tag = index, [], None
+        for tok, tag in tokens + [(None, None)]:
+            if run and (tok is None or tag != run_tag):
+                text = "".join(run)
+                widget.insert(f"1.0 + {pos} chars", text, run_tag or ())
+                pos += len(text)
+                run = []
+            if tok is not None:
+                run.append(tok)
+                run_tag = tag
+        return pos
+
     def _step(self, widget):
+        """Move the screen one step towards the target.
+
+        New words at the end are typed in (1 word per tick, ~6 ticks for a long burst). A changed line
+        (offline draft -> Gemini, a fixed English line) is NOT retyped from the first difference: the words
+        are compared and only the parts that differ are swapped in place; equal words do not move
+        (03/12/2026 user: the whole line poured in again from the start and was hard to read)."""
         shown, target = self._screen[widget], self._target[widget]
         n = min(len(shown), len(target))
         same = 0  # words that stay exactly as they are (text and colour)
         while same < n and shown[same] == target[same]:
             same += 1
-        alike = same  # ...plus words that only changed colour or punctuation: rewritten, not re-typed
-        while alike < n and self._norm(shown[alike][0]) == self._norm(target[alike][0]):
-            alike += 1
-        rest = len(target) - alike
-        step = 1 if rest <= 6 else -(-rest // 6)
-        if alike < len(shown) and alike >= len(target) - 1:
-            step = rest  # a correction of the last word(s): show it at once
-        new = target[:alike + step]
         follow = self.follow.get(widget, True)
         top = widget.index("@0,0")
         widget.configure(state="normal")
-        offset = sum(len(t) for t, _ in shown[:same])
-        widget.delete(f"1.0 + {offset} chars", "end")
-        # One insert per run of same-colour words (one call per word took seconds on a long meeting).
-        run, run_tag = [], None
-        for tok, tag in new[same:]:
-            if run and tag != run_tag:
-                widget.insert("end", "".join(run), run_tag or ())
-                run = []
-            run.append(tok)
-            run_tag = tag
-        if run:
-            widget.insert("end", "".join(run), run_tag or ())
+        starts = [0]
+        for t, _ in shown:
+            starts.append(starts[-1] + len(t))
+
+        if same == len(shown):
+            # Only new words at the end: typewriter.
+            rest = len(target) - same
+            step = 1 if rest <= 6 else -(-rest // 6)
+            new = target[:same + step]
+            self._insert_runs(widget, starts[same], new[same:])
+        else:
+            # Edits inside the text: word diff (by letters, so "okay" -> "Okay," is the same word).
+            import difflib
+            a, b = shown[same:], target[same:]
+            ops = difflib.SequenceMatcher(None, [self._norm(t) for t, _ in a], [self._norm(t) for t, _ in b],
+                                          autojunk=False).get_opcodes()
+            typed_later = 0
+            if ops and ops[-1][0] == "insert" and ops[-1][1] == len(a):
+                typed_later = ops[-1][4] - ops[-1][3]  # words added at the very end: typed in next ticks
+                ops = ops[:-1]
+            for op, i1, i2, j1, j2 in reversed(ops):  # back to front: earlier offsets stay valid
+                if op == "equal":
+                    # same words; swap only those whose punctuation, spacing or colour changed
+                    for k in range(i2 - i1 - 1, -1, -1):
+                        if a[i1 + k] != b[j1 + k]:
+                            s, e = starts[same + i1 + k], starts[same + i1 + k + 1]
+                            widget.delete(f"1.0 + {s} chars", f"1.0 + {e} chars")
+                            self._insert_runs(widget, s, [b[j1 + k]])
+                    continue
+                s, e = starts[same + i1], starts[same + i2]
+                if e > s:
+                    widget.delete(f"1.0 + {s} chars", f"1.0 + {e} chars")
+                self._insert_runs(widget, s, b[j1:j2])
+            new = target[:len(target) - typed_later]
+
         if follow:
             widget.see("end")
         else:

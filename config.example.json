@@ -6,7 +6,7 @@
   "vocabulary": "S3Corp, Plane, GitLab, Docmost, sprint, staging, UAT",
   "translator": "gemini",
   "font_size": 17,
-  "opacity": 0.9,
+  "opacity": 0.97,
   "show_english": true,
   "transcript_dir": "transcripts",
   "summarize_on_exit": true,

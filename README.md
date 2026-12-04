@@ -14,12 +14,17 @@ không cần quyền admin của bên Singapore.
 
 ## 1. Cài đặt
 
-```powershell
-pip install -r requirements.txt
-powershell -ExecutionPolicy Bypass -File make_shortcut.ps1   # shortcut "Live Caption" trên Desktop
-```
+**Cách 1, không cần Python:** tải `LiveCaption.zip` (bản .exe), giải nén, double-click `LiveCaption.exe`.
 
-Mở shortcut (hoặc double-click `run.bat`) rồi vào **Cài đặt** để dán key (nút **Kiểm tra** để thử key):
+**Cách 2, từ mã nguồn này** (Code › Download ZIP, hoặc `git clone`): double-click **`run.bat`**. Không cần gõ lệnh gì:
+- chưa có Python → tự cài Python 3.12 (winget);
+- lần đầu mở → cửa sổ "Đang chuẩn bị lần đầu…" tự cài thư viện (và WebView2 nếu máy thiếu);
+- model offline tự tải ngầm (~150 MB), có thanh % ở màn hình chính;
+- chưa có key → app mở thẳng Cài đặt › Kết nối, có hướng dẫn lấy key từng bước.
+
+Muốn có shortcut "Live Caption" trên Desktop: chuột phải `make_shortcut.ps1` › *Run with PowerShell* (một lần).
+
+Key cần dán (nút **Kiểm tra** để thử key):
 
 | Key | Lấy ở đâu | Dùng cho |
 |---|---|---|
@@ -36,9 +41,8 @@ Key cũng có thể đặt bằng biến môi trường `DEEPGRAM_API_KEY`, `GEM
 | **gemini-stable** | Gemini transcribe-live, nhanh hơn ~0.2 s nhưng kém chính xác hơn (97% trên bài IELTS) |
 | **offline** | sherpa-onnx + Argos trên máy, **không gửi gì ra ngoài**, nhưng nghe sai 23–33%, dịch kém. Chỉ dùng khi cuộc họp tuyệt đối không được gửi lên cloud |
 
-**Model offline** (không bắt buộc, không có trong git, tải ~400 MB và giữ lại ~145 MB). Lần đầu mở app, màn hình chính hỏi
-**Tải model offline** hoặc **Không tải, dùng Gemini**. Không tải thì app dịch hoàn toàn bằng Gemini (bản dịch đầu chậm hơn
-khoảng 1 s, engine `offline` không dùng được). Đổi ý sau: Cài đặt → Tải. Dòng lệnh: `python -m live_caption.models`.
+**Model offline** (không có trong git; tải ~400 MB, giữ lại ~145 MB) được app tự tải ở lần mở đầu. Trong lúc chờ,
+app vẫn dịch bằng Gemini. Dòng lệnh: `python -m live_caption.models`. Build lại bản .exe: `tools\build_exe.bat`.
 
 ## 2. Dùng
 

@@ -74,9 +74,16 @@ class Api:
                 "models": dict(self._models), "need_keys": need_keys(cfg),
                 "engine_label": ENGINE_SHORT.get(cfg.get("engine", "deepgram"), "")}
 
+    def _js(self, code):
+        """Run JS in the page; ignored once the window is closed (a download may still be running)."""
+        try:
+            if self._window is not None:
+                self._window.evaluate_js(code)
+        except Exception:
+            pass
+
     def _push(self):
-        if self._window is not None:
-            self._window.evaluate_js(f"window.lc && window.lc.update({json.dumps(self.get_state())})")
+        self._js(f"window.lc && window.lc.update({json.dumps(self.get_state())})")
 
     def set_topic(self, topic):
         cfg = load_cfg()
@@ -163,8 +170,7 @@ class Api:
             self._models["text"] = text
             if m:
                 self._models["pct"] = int(m.group(1))
-            if self._window is not None:
-                self._window.evaluate_js(f"window.lc && window.lc.models({json.dumps(self._models)})")
+            self._js(f"window.lc && window.lc.models({json.dumps(self._models)})")
 
         def run():
             try:

@@ -325,6 +325,17 @@ class GeminiTranslator:
                 "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
                 "generationConfig": {"temperature": 0.2}}
 
+    def quick(self, text, context, reserve=0.5):
+        """Draft translation of the words being spoken (not a finished sentence): one Gemini request, no
+        hedging, no fallback. Only uses spare quota: a model is skipped unless more than `reserve` of its
+        per-minute budget is left, so the finished lines always have quota (free tier: 15/min)."""
+        for model in self.models:
+            if model.startswith(CUSTOM_PREFIX):
+                continue  # the own endpoint is slow (5-7 s): no use for drafts
+            if self._budget(model) > self.rpm * reserve:
+                return self._call(model, self._body(text, context))
+        return None
+
     def refine(self, model, text, context, done):
         """Ask a slower, better model (e.g. "custom:Highest" behind a tunnel, ~5-7 s) in the background;
         `done(better)` replaces the line when it answers (Cài đặt › Nâng cao › Dịch lại cho hay hơn)."""

@@ -357,3 +357,12 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   bản Gemini về muộn (sau give-up 3.5 s) giờ vẫn thay vào thay vì bị bỏ.
 - Endpoint riêng (Cài đặt › Nâng cao): tunnel 9router model "Highest" dịch hay nhưng 5.5-7.3 s/câu → dùng "Dịch lại cho hay hơn".
 - 04/12 chiều: Release **v1.1.0** (latest) — tên người nói, khung Lịch sử, chốt câu 16/8, Nâng cao (endpoint riêng), ưu tiên bản dịch theo câu. Zip 66 MB, đã kiểm không có config.json/key.
+
+## Dịch luôn phần đang nói + Lịch sử tìm/xuất (04/12 chiều)
+- `_gemini_partials`: mỗi ~1.2 s, câu đang nói ≥4 từ → `GeminiTranslator.quick()` (Flash-Lite, không hedge, không fallback,
+  CHỈ khi model còn >50% quota/phút) → `vi_partial`; câu chốt và bản chính hiện → xoá nháp (`_draft_for`). Tắt: Cài đặt ›
+  Nghe & dịch › Dịch luôn phần đang nói (`live_partials`). Test podcast: nháp hiện ở 6.3 s khi câu tới 8.4 s mới chốt;
+  hôm đó 3.5-flash-lite hết quota free nên sau câu đầu không còn nháp → cần billing để chạy liên tục.
+- Lịch sử: ô tìm (Ctrl+F, Enter = tiếp), Xuất ▾ (.srt song ngữ có tên người nói, .txt, copy toàn bộ), chuột phải để copy câu.
+- Thuật ngữ (mục 2, chờ người dùng đồng ý): 3 lớp — bộ có sẵn theo chủ đề (sửa được) + bảng riêng EN | VI (trống = giữ nguyên)
+  + tự giữ thống nhất tên riêng trong buổi; chỉ gửi những thuật ngữ có trong câu.

@@ -136,6 +136,7 @@ class GeminiStableEngine(GeminiLiveEngine):
         self._line_gen: dict = {}  # line -> number of the latest translation request (see _translate_worker)
         self._line_q: dict = {}    # line -> quality of the translation on screen
         self._q_lock = threading.Lock()
+        self._draft_for = None     # line id the live Gemini draft (vi_partial) belongs to
         self._topic_now = "general"  # detected topic when cfg["topic"] == "auto"
         self._turn_committed: list = []
         self._vi_cache: dict = {}  # sentence -> offline translation
@@ -204,6 +205,8 @@ class GeminiStableEngine(GeminiLiveEngine):
             if isinstance(self.translator, GeminiTranslator):
                 # The offline line is already on screen, so Gemini may take its time.
                 self.translator.hedge_s, self.translator.give_up_s = 2.5, 8.0
+        elif isinstance(self.translator, GeminiTranslator) and self.cfg.get("live_partials", True):
+            threading.Thread(target=self._gemini_partials, daemon=True).start()
         if self.second_pass and self.client_vad:
             threading.Thread(target=self._second_pass, daemon=True).start()
 
@@ -715,6 +718,10 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self._show_line(line, vi_text, True)
                 for m in merged:
                     self._show_line(m, "", True)  # their text is now inside `line`
+                draft = self._draft_for
+                if draft is not None and max([line, *merged]) >= draft:
+                    self._draft_for = None
+                    self.emit("vi_partial", "")  # the finished line replaces the draft of that sentence
                 return True
 
             def late(vi_late, model, put=put):  # put bound now: the loop redefines it for later lines
@@ -758,6 +765,42 @@ class GeminiStableEngine(GeminiLiveEngine):
             self.cfg["_topic_now"] = new  # the overlay shows it in the title
             self.emit("status", f"Chủ đề tự nhận: {TOPIC_CHOICES[new]}")
         return self._topic_now
+
+    PARTIAL_EVERY_S = 1.2  # draft translation of the words being spoken, at most this often
+
+    def _gemini_partials(self):
+        """Translate the sentence that is still being spoken, about every 1.2 s, with Gemini Flash-Lite
+        (only spare quota), so Vietnamese appears while people talk instead of after the sentence ends
+        (04/12/2026: apps such as Tolkora feel faster because of this). The draft shows as the live line;
+        the finished translation of the sentence replaces it (only the words that differ change)."""
+        from concurrent.futures import ThreadPoolExecutor
+        pool = ThreadPoolExecutor(max_workers=2)
+        seq = 0
+        state = {"shown": 0}
+        cur_line, last_src, last_t = -1, "", 0.0
+        while not self._stop.is_set():
+            self._interim_evt.wait(0.25)
+            self._interim_evt.clear()
+            with self._lock:
+                interim = self._interim
+            line_now = self._next_line
+            if line_now != cur_line:
+                # a sentence was just committed: what is still in `interim` belongs to it until new words come
+                cur_line, last_src = line_now, interim
+                continue
+            if interim == last_src or len(interim.split()) < 4 or time.time() - last_t < self.PARTIAL_EVERY_S:
+                continue
+            last_src, last_t = interim, time.time()
+            seq += 1
+
+            def run(text=interim, n=seq, line=cur_line, context=list(self.history[-3:])):
+                vi = self.translator.quick(text, context)
+                # still the same unfinished sentence, and newer than the draft on screen?
+                if vi and n > state["shown"] and self._next_line == line:
+                    state["shown"] = n
+                    self._draft_for = line  # the id this sentence gets when it is committed
+                    self.emit("vi_partial", vi)
+            pool.submit(run)
 
     def _fast_partials(self):
         """Offline translation of the text being spoken, in frozen chunks.

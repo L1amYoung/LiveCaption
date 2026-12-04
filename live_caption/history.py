@@ -29,10 +29,32 @@ class History:
         except Exception:
             pass
         head = tk.Frame(w, bg=theme["bg"])
-        head.pack(fill="x", padx=20, pady=(14, 6))
+        head.pack(fill="x", padx=20, pady=(14, 4))
         tk.Label(head, text="Lịch sử", bg=theme["bg"], fg=theme["vi"], font=(font, 13)).pack(side="left")
-        tk.Label(head, text="Ctrl+H ẩn/hiện · chọn chữ để copy", bg=theme["bg"], fg=theme["status"],
-                 font=(font, 9)).pack(side="right")
+        btn = dict(bg="#2c2723", fg=theme["en"], font=(font, 9), padx=10, pady=3, cursor="hand2")
+        export = tk.Label(head, text="Xuất ▾", **btn)
+        export.pack(side="right")
+        self._export_menu = tk.Menu(w, tearoff=0, bg="#2c2723", fg=theme["vi"], activebackground="#3a342f",
+                                    activeforeground=theme["vi"], bd=0, font=(font, 10))
+        self._export_menu.add_command(label="Phụ đề song ngữ (.srt)", command=lambda: self.export("srt"))
+        self._export_menu.add_command(label="Văn bản (.txt)", command=lambda: self.export("txt"))
+        self._export_menu.add_separator()
+        self._export_menu.add_command(label="Copy toàn bộ tiếng Việt", command=lambda: self.copy_all("vi"))
+        self._export_menu.add_command(label="Copy toàn bộ Anh + Việt", command=lambda: self.copy_all("both"))
+        export.bind("<Button-1>", lambda e: self._export_menu.tk_popup(e.x_root, e.y_root))
+        # search: type to highlight, Enter for the next match
+        search = tk.Frame(w, bg=theme["bg"])
+        search.pack(fill="x", padx=20, pady=(2, 8))
+        self.query = tk.StringVar()
+        self.search_entry = tk.Entry(search, textvariable=self.query, bg="#2c2723", fg=theme["vi"], bd=0,
+                                     insertbackground=theme["vi"], font=(font, 10), relief="flat")
+        self.search_entry.pack(side="left", fill="x", expand=True, ipady=5, ipadx=8)
+        self.search_info = tk.Label(search, text="Ctrl+F tìm", bg=theme["bg"], fg=theme["status"], font=(font, 9))
+        self.search_info.pack(side="left", padx=(8, 0))
+        self.query.trace_add("write", lambda *a: self.find(restart=True))
+        self.search_entry.bind("<Return>", lambda e: self.find())
+        self.search_entry.bind("<Escape>", lambda e: (self.query.set(""), self.text.focus_set()))
+        w.bind("<Control-f>", lambda e: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end")))
         body = tk.Frame(w, bg=theme["bg"])
         body.pack(fill="both", expand=True, padx=(20, 6), pady=(0, 14))
         bar = tk.Scrollbar(body, width=10, troughcolor=theme["bg"], bg=theme["rule"], bd=0, highlightthickness=0)
@@ -49,8 +71,16 @@ class History:
         from .overlay import SPEAKER_COLORS
         for i, c in enumerate(SPEAKER_COLORS):
             t.tag_configure(f"spk{i}", foreground=c, font=(font, 9, "bold"))
+        t.tag_configure("hit", background="#5a4a2c")
+        t.tag_configure("hit_now", background="#8a6a34")
         # read-only but selectable: block typing, keep copy
-        t.bind("<Key>", lambda e: None if (e.state & 0x4 and e.keysym.lower() in ("c", "a")) else "break")
+        t.bind("<Key>", lambda e: None if (e.state & 0x4 and e.keysym.lower() in ("c", "a", "f")) else "break")
+        # right click on a sentence: copy it
+        self._line_menu = tk.Menu(w, tearoff=0, bg="#2c2723", fg=theme["vi"], activebackground="#3a342f",
+                                  activeforeground=theme["vi"], bd=0, font=(font, 10))
+        t.bind("<Button-3>", self._on_right_click)
+        self.times = {}        # line id -> time the entry appeared (for .srt)
+        self.started = time.time()
         self.ids = []          # line ids that have an entry (shown once translated)
         self.en = {}           # line id -> English text (kept until its translation arrives)
         self.joined = {}       # entry id -> line ids translated together with it (merged by the engine)
@@ -134,6 +164,7 @@ class History:
             self._replace(f"vi{line}", text, ("vi", f"vi{line}"))
         else:
             self.ids.append(line)
+            self.times[line] = time.time()
             t.insert("end", time.strftime("%H:%M:%S"), "time")
             if line in self.spk:
                 from .overlay import SPEAKER_COLORS, speaker_label
@@ -155,6 +186,99 @@ class History:
     def add_plain_vi(self, text):
         if self._auto in self.en:
             self.set_vi(self._auto, text)
+
+    # ------------------------------------------------------------ search, copy, export
+    def find(self, restart=False):
+        t, q = self.text, self.query.get().strip()
+        t.tag_remove("hit", "1.0", "end")
+        t.tag_remove("hit_now", "1.0", "end")
+        if not q:
+            self.search_info.configure(text="Ctrl+F tìm")
+            return
+        hits, idx = [], "1.0"
+        while True:
+            idx = t.search(q, idx, nocase=True, stopindex="end")
+            if not idx:
+                break
+            end = f"{idx}+{len(q)}c"
+            t.tag_add("hit", idx, end)
+            hits.append(idx)
+            idx = end
+        if not hits:
+            self.search_info.configure(text="không thấy")
+            return
+        self._hit = 0 if restart or not hasattr(self, "_hit") else (self._hit + 1) % len(hits)
+        cur = hits[self._hit]
+        t.tag_add("hit_now", cur, f"{cur}+{len(q)}c")
+        t.see(cur)
+        self.search_info.configure(text=f"{self._hit + 1}/{len(hits)}")
+
+    def _entry_at(self, index):
+        for tag in self.text.tag_names(index):
+            if tag[:2] in ("vi", "en") and tag[2:].lstrip("-").isdigit():
+                return int(tag[2:])
+        return None
+
+    def _vi_of(self, line):
+        r = self.text.tag_ranges(f"vi{line}")
+        return self.text.get(r[0], r[1]) if r else ""
+
+    def _copy(self, text):
+        self.win.clipboard_clear()
+        self.win.clipboard_append(text)
+
+    def _on_right_click(self, e):
+        line = self._entry_at(self.text.index(f"@{e.x},{e.y}"))
+        if line is None:
+            return
+        m = self._line_menu
+        m.delete(0, "end")
+        m.add_command(label="Copy câu tiếng Việt", command=lambda: self._copy(self._vi_of(line)))
+        m.add_command(label="Copy câu tiếng Anh", command=lambda: self._copy(self._en_text(line)))
+        m.add_command(label="Copy cả hai", command=lambda: self._copy(self._en_text(line) + "\n" + self._vi_of(line)))
+        m.tk_popup(e.x_root, e.y_root)
+
+    def _entries(self):
+        return [(line, self.times.get(line, self.started), self.spk.get(line), self._en_text(line), self._vi_of(line))
+                for line in self.ids]
+
+    def copy_all(self, which):
+        rows = self._entries()
+        if which == "vi":
+            self._copy("\n".join(vi for *_, vi in rows))
+        else:
+            self._copy("\n\n".join(f"{en}\n{vi}" for *_, en, vi in rows))
+
+    def export(self, kind):
+        from tkinter import filedialog
+        rows = self._entries()
+        if not rows:
+            return
+        name = time.strftime("live-caption_%Y-%m-%d_%H%M") + "." + kind
+        path = filedialog.asksaveasfilename(parent=self.win, initialfile=name, defaultextension="." + kind,
+                                            filetypes=[("SRT", "*.srt")] if kind == "srt" else [("Text", "*.txt")])
+        if not path:
+            return
+        from .overlay import speaker_label
+        if kind == "srt":
+            def ts(s):
+                s = max(0.0, s)
+                return f"{int(s // 3600):02d}:{int(s % 3600 // 60):02d}:{int(s % 60):02d},{int(s * 1000 % 1000):03d}"
+            out = []
+            for i, (line, t0, spk, en, vi) in enumerate(rows):
+                start = t0 - self.started
+                end = (rows[i + 1][1] - self.started) if i + 1 < len(rows) else start + 4
+                end = max(end, start + 1.5)
+                who = (speaker_label(spk) + " ") if spk is not None else ""
+                out.append(f"{i + 1}\n{ts(start)} --> {ts(end)}\n{who}{vi}\n{en}\n")
+            text = "\n".join(out)
+        else:
+            text = "\n\n".join(
+                time.strftime("%H:%M:%S", time.localtime(t0)) + ("  " + speaker_label(spk).rstrip(":") if spk is not None else "")
+                + f"\n{en}\n{vi}" for _, t0, spk, en, vi in rows)
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write(text + "\n")
+        self.search_info.configure(text="đã xuất ✓")
 
     def clear(self):
         self.text.delete("1.0", "end")

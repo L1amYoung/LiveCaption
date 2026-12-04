@@ -13,7 +13,8 @@ const LISTEN_TOGGLES = [
   ["second_pass", "Tự sửa phụ đề", "Nghe lại từng câu sau vài giây, chính xác hơn"],
   ["accurate_transcript", "Bản ghi chính xác khi kết thúc", "Nghe lại cả buổi, tách người nói"],
   ["summarize_on_exit", "Biên bản tiếng Việt", "Tóm tắt, quyết định, việc cần làm"],
-  ["offline_translation", "Bản dịch tạm trên máy", "Hiện nhanh trong lúc chờ Gemini"],
+  ["live_partials", "Dịch luôn phần đang nói", "Gemini dịch nháp câu đang nói (chỉ dùng quota còn dư); câu xong thì bản chính thay vào"],
+  ["offline_translation", "Bản dịch tạm trên máy", "Hiện nhanh trong lúc chờ Gemini (kém chính xác)"],
 ];
 const DISPLAY_TOGGLES = [
   ["show_english", "Hiện dòng tiếng Anh", "Bấm Ctrl+E để ẩn/hiện khi đang chạy"],

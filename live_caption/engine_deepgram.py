@@ -48,7 +48,7 @@ class DeepgramEngine(GeminiStableEngine):
     async def _session(self):
         headers = {"Authorization": f"Token {self.cfg['deepgram_api_key']}"}
         async with websockets.connect(self._url(), additional_headers=headers, max_size=None, open_timeout=15) as ws:
-            self.emit("status", f"Deepgram {self.model} · live")
+            self.emit("status", "● Sẵn sàng · đang nghe (Deepgram)")
             sender = asyncio.create_task(self._dg_send(ws))
             try:
                 await self._dg_receive(ws)

@@ -46,7 +46,7 @@ class OfflineEngine:
         m = ROOT / SHERPA_DIR
         if not (m / "tokens.txt").exists():
             raise RuntimeError(f"Missing speech model in {m} (see README: offline engine)")
-        self.emit("status", "Offline · loading models…")
+        self.emit("status", "Đang nạp model trên máy…")
         self.rec = sherpa_onnx.OnlineRecognizer.from_transducer(
             tokens=str(m / "tokens.txt"), encoder=str(m / f"encoder-{PREFIX}"),
             decoder=str(m / f"decoder-{PREFIX}"), joiner=str(m / f"joiner-{PREFIX}"),
@@ -57,7 +57,7 @@ class OfflineEngine:
         self.fast = ArgosTranslator(ROOT, self.cfg.get("vocabulary", ""))
         for target in (self._listen, self._translate_finals, self._translate_partials):
             threading.Thread(target=target, daemon=True).start()
-        self.emit("status", "Offline · sherpa-onnx + Argos · live (nothing leaves this PC)")
+        self.emit("status", "● Sẵn sàng · đang nghe (trên máy, không gửi gì ra ngoài)")
 
     def stop(self):
         self._stop.set()

@@ -53,6 +53,8 @@ class Overlay:
         self.state = {"en_partial": "", "vi_partial": "", "vi_tail": ""}
         self._vi_min_id = -1           # older line ids were dropped from the screen (history cap)
         self._last_heard = 0.0         # last time English text moved (partial or final)
+        self._ready_at = 0.0           # when the engine said it is listening (status "● Sẵn sàng…")
+        self._hint = ""                # hint shown in the empty Vietnamese box
         self._en_break = self._vi_break = False  # a silence happened: the next line starts a paragraph
         self.dirty = True
         self.vi_size = int(cfg.get("font_size", 20))
@@ -81,7 +83,7 @@ class Overlay:
             r.geometry(f"{w}x{h}+{x}+{y}")
         r.minsize(420, 160)
 
-        self.status = tk.Label(r, text="starting…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
+        self.status = tk.Label(r, text="Đang kết nối…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
                                font=(FONT, 9))
         self.status.pack(fill="x", padx=28, pady=(14, 6))
         self.en = self._text(self._en_font(), THEME["en"], height=int(cfg.get("english_lines", 4)), live=THEME["en_live"])
@@ -142,6 +144,7 @@ class Overlay:
                     highlightthickness=0, cursor="arrow", spacing1=3, spacing2=4, spacing3=8)
         t.tag_configure("partial", foreground=live)
         t.tag_configure("tail", foreground=THEME["vi_tail"])  # words still being heard: may still change
+        t.tag_configure("hint", foreground=THEME["status"], font=(FONT, max(11, self.vi_size - 6)))  # empty-box hint
         t.configure(state="disabled")
         # Mouse wheel scrolls back through the meeting; captions keep following once you
         # scroll back to the bottom.
@@ -276,7 +279,10 @@ class Overlay:
                 self._heard(now)
             self.state[kind] = text
         elif kind == "status":
-            self._status_text = (text, THEME["status"])
+            ready = text.startswith("● Sẵn sàng")
+            if ready and not self._ready_at:
+                self._ready_at = now
+            self._status_text = (text, "#8fb197" if ready else THEME["status"])
             self._update_hint()
             if text.startswith("Chủ đề tự nhận"):
                 self._show_mode()  # auto topic changed: update the title
@@ -317,11 +323,26 @@ class Overlay:
                 self._on_event(kind, text, now)
         except queue.Empty:
             pass
+        # Until the first words arrive, the empty box says what is going on (users asked "when is it
+        # ready?": the only sign was a small "Deepgram nova-3 · live" status line).
+        hint = ""
+        if not self.en_lines and not self.vi_lines and not self.state["en_partial"]:
+            if not self._ready_at:
+                hint = "Đang kết nối…"
+            elif now - self._ready_at < 10:
+                hint = "Sẵn sàng. Phụ đề sẽ hiện ở đây khi có người nói."
+            else:
+                hint = ("Chưa nghe thấy tiếng nào. Hãy bật âm thanh cuộc họp hoặc video "
+                        "(app nghe từ loa/tai nghe đang dùng; đổi trong Cài đặt › Nghe từ).")
+        if hint != self._hint:
+            self._hint, self.dirty = hint, True
         if self.dirty:
             self._trim_history()
             self._target[self.en] = self._tokens(self._flow(self.en_lines), self.state["en_partial"])
             vi = self._flow(v for _, v in sorted(self.vi_lines.items()))
             self._target[self.vi] = self._tokens(vi, self.state["vi_partial"], self.state["vi_tail"])
+            if self._hint:
+                self._target[self.vi] = [(t, "hint") for t, _ in self._tokens(self._hint)]
             self.dirty = False
         for w in (self.en, self.vi):
             if self._screen[w] != self._target[w]:

@@ -92,7 +92,7 @@ class GeminiLiveEngine:
             first = json.loads(await asyncio.wait_for(ws.recv(), 15))
             if "setupComplete" not in first:
                 raise RuntimeError(f"setup rejected: {str(first)[:160]}")
-            self.emit("status", f"Gemini {self.model} · live")
+            self.emit("status", "● Sẵn sàng · đang nghe (Gemini)")
             sender = asyncio.create_task(self._send_audio(ws))
             try:
                 await self._receive(ws)

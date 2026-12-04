@@ -27,6 +27,9 @@ class DeepgramEngine(GeminiStableEngine):
         self._segs: list = []      # finalised pieces of the sentence being spoken
         self._seg_spk = None       # speaker of that sentence (diarize)
         self._cur_speaker = None   # speaker of the sentence being committed (read by _queue_line)
+        self._last_spk = None      # Deepgram speaker number of the last committed sentence
+        self._spk_words: dict = {}  # Deepgram speaker number -> words said so far
+        self._spk_map: dict = {}    # established Deepgram number -> display number (Người 1, 2…)
         self._utt_pcm: list = []   # its audio (for the second listening pass)
 
     @property
@@ -44,7 +47,7 @@ class DeepgramEngine(GeminiStableEngine):
                   ("channels", "1"), ("interim_results", "true"), ("smart_format", "true"), ("punctuate", "true"),
                   ("endpointing", str(self.cfg.get("deepgram_endpointing_ms", 300))),
                   ("utterance_end_ms", "1000"), ("vad_events", "true")]
-        if self.cfg.get("speaker_labels", True):
+        if self.cfg.get("speaker_labels", False):  # off and hidden since 04/12/2026: too often wrong live
             params.append(("diarize", "true"))  # each word gets a speaker number: "Người 1 / 2" on screen
         params += [("keyterm", t) for t in terms[:50]]
         return DG_WS + "?" + urlencode(params)
@@ -127,6 +130,7 @@ class DeepgramEngine(GeminiStableEngine):
             n >= int(self.cfg.get("deepgram_min_words", 8)) and text[-1:] in ".?!")
 
     BACKCHANNEL_WORDS = 2  # "Yeah.", "Mhmm", "Uh-huh" of the other person stay in the current line
+    ESTABLISH_WORDS = 15   # words a diarize speaker number must say before it gets its own label
 
     def _speaker_runs(self, words):
         """A finished piece split where the speaker changes, word by word (04/12/2026, a two-person
@@ -142,10 +146,20 @@ class DeepgramEngine(GeminiStableEngine):
                 runs[-1][1].append(w)
             else:
                 runs.append([spk, [w]])
-        current = self._seg_spk
+        # Live diarization sometimes invents extra speakers for a few words (a two-person video got
+        # speakers 3, 4, 5 for "Yeah.", "How about"...). A speaker number counts only after it has said
+        # ESTABLISH_WORDS words; until then its words stay with whoever is talking.
+        for spk, ws in runs:
+            if isinstance(spk, int):
+                self._spk_words[spk] = self._spk_words.get(spk, 0) + len(ws)
+                if spk not in self._spk_map and (self._spk_words[spk] >= self.ESTABLISH_WORDS or not self._spk_map):
+                    self._spk_map[spk] = len(self._spk_map)  # display number: order of appearance
+        current = self._seg_spk if self._seg_spk is not None else self._last_spk
         merged = []
         for i, (spk, ws) in enumerate(runs):
             prev_spk = merged[-1][0] if merged else current
+            if spk not in self._spk_map and prev_spk is not None:
+                spk = prev_spk  # not (yet) a real speaker: keep with the current one
             if len(ws) <= self.BACKCHANNEL_WORDS and prev_spk is not None and spk != prev_spk:
                 if merged:
                     merged[-1][1].extend(ws)
@@ -155,6 +169,7 @@ class DeepgramEngine(GeminiStableEngine):
                 merged[-1][1].extend(ws)
             else:
                 merged.append([spk, list(ws)])
+        # Deepgram numbers inside the engine; the display number is used only when a line is sent out.
         return [(spk, " ".join(w.get("punctuated_word") or w.get("word", "") for w in ws)) for spk, ws in merged]
 
     @staticmethod
@@ -166,7 +181,11 @@ class DeepgramEngine(GeminiStableEngine):
     def _end_sentence(self):
         text = " ".join(self._segs).strip()
         self._segs = []
-        self._cur_speaker, self._seg_spk = self._seg_spk, None
+        raw, self._seg_spk = self._seg_spk, None
+        if raw is not None:
+            self._last_spk = raw
+        # display number (Người 1 = first established speaker); None without diarize
+        self._cur_speaker = self._spk_map.get(raw, raw) if raw is not None else None
         if self._cur_speaker is not None and any(c.isalnum() for c in text):
             self.emit("speaker", self._cur_speaker)  # the English line that follows is this person's
         pcm, self._utt_pcm = b"".join(self._utt_pcm), []

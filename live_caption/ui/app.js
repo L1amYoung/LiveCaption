@@ -18,7 +18,6 @@ const LISTEN_TOGGLES = [
 ];
 const DISPLAY_TOGGLES = [
   ["show_english", "Hiện dòng tiếng Anh", "Bấm Ctrl+E để ẩn/hiện khi đang chạy"],
-  ["speaker_labels", "Hiện tên người nói", "“Người 1 / Người 2”, mỗi người một màu (Deepgram)"],
   ["history_open", "Mở khung lịch sử khi bắt đầu", "Cửa sổ dài riêng, thêm từng câu sau khi dịch xong (nút Lịch sử hoặc Ctrl+H)"],
 ];
 const THEMES = [["auto", "Theo Windows"], ["light", "Sáng"], ["dark", "Tối"]];

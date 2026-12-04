@@ -366,3 +366,4 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
 - Lịch sử: ô tìm (Ctrl+F, Enter = tiếp), Xuất ▾ (.srt song ngữ có tên người nói, .txt, copy toàn bộ), chuột phải để copy câu.
 - Thuật ngữ (mục 2, chờ người dùng đồng ý): 3 lớp — bộ có sẵn theo chủ đề (sửa được) + bảng riêng EN | VI (trống = giữ nguyên)
   + tự giữ thống nhất tên riêng trong buổi; chỉ gửi những thuật ngữ có trong câu.
+- 04/12 chiều: **bỏ tên người nói** theo yêu cầu (video 2 người nói chen nhau lhFU5H5KPFE: diarize trực tiếp sai nhiều, tạo cả "người ma"). Tắt mặc định + bỏ khỏi Cài đặt; code vẫn còn (`speaker_labels: true` trong config để bật lại). Bản ghi chính xác cuối buổi vẫn có "Speaker N" (Deepgram nghe nguyên file).

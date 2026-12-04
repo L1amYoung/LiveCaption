@@ -238,7 +238,11 @@ class GeminiTranslator:
                     return f.result()
         return None
 
-    def translate(self, text: str, context=None) -> str:
+    def translate(self, text: str, context=None, late=None) -> str:
+        """Best translation within give_up_s, else the fallback's. `late(text, model)`, when given, is
+        called if a Gemini answer still arrives after the give-up (04/12/2026: on the slower backup
+        model, ~3.4 s, answers came just after the 3.5 s give-up and were thrown away, so a wrong
+        offline draft such as "frees up" -> "thoải mái" stayed on screen)."""
         prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
         if self.profile == "meeting":
             prompt = meeting_prompt(self.topic)
@@ -259,6 +263,19 @@ class GeminiTranslator:
             return done
         if not self.last_error:
             self.last_error = "no model answered in time" if futures else "all models out of quota"
+        if late is not None and futures:
+            delivered = threading.Event()
+
+            def on_done(f, model):
+                try:
+                    out = f.result()
+                except Exception:
+                    return
+                if out and not delivered.is_set():
+                    delivered.set()
+                    late(out, model)
+            for f, model in futures.items():
+                f.add_done_callback(lambda f, m=model: on_done(f, m))
         self.last_model = self.fallback_name
         return self.fallback.translate(text)
 

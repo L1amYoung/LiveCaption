@@ -18,8 +18,8 @@ TICK_MS = 40  # screen refresh; the typewriter reveals about one word per tick
 # Warm charcoal + ivory, as in the design (claude.ai/artifact/KiR9n8s4d6w6RSfXn9EdLV, "Phụ đề · Họp").
 THEME = {
     "bg": "#211d1a", "rule": "#3a342f", "status": "#9c9288",
-    "en": "#a39a90", "en_live": "#8a8178",
-    "vi": "#f3ede4", "vi_live": "#b9d0bd", "vi_tail": "#7f776f",
+    "en": "#a39a90", "en_live": "#8a8178", "en_old": "#6f6861",
+    "vi": "#f3ede4", "vi_live": "#b9d0bd", "vi_tail": "#7f776f", "vi_old": "#9a9289",
 }
 
 
@@ -86,9 +86,9 @@ class Overlay:
         self.status = tk.Label(r, text="Đang kết nối…", anchor="w", bg=THEME["bg"], fg=THEME["status"],
                                font=(FONT, 9))
         self.status.pack(fill="x", padx=28, pady=(14, 6))
-        self.en = self._text(self._en_font(), THEME["en"], height=int(cfg.get("english_lines", 4)), live=THEME["en_live"])
+        self.en = self._text(self._en_font(), THEME["en"], height=int(cfg.get("english_lines", 4)), live=THEME["en_live"], old=THEME["en_old"])
         self.rule = tk.Frame(r, height=1, bg=THEME["rule"])
-        self.vi = self._text(self._vi_font(), THEME["vi"], height=6, live=THEME["vi_live"])
+        self.vi = self._text(self._vi_font(), THEME["vi"], height=6, live=THEME["vi_live"], old=THEME["vi_old"], spacing=(4, 7, 12))
         self.follow = {self.en: True, self.vi: True}  # False while the user scrolls back
         self._screen = {self.en: [], self.vi: []}  # words now drawn in each box: [(text, tag)]
         self._target = {self.en: [], self.vi: []}  # words that should be drawn
@@ -104,6 +104,10 @@ class Overlay:
         r.bind("<Control-m>", lambda e: self._cycle_style())
         r.bind("<Control-g>", lambda e: self._toggle_mode())
         r.bind("<Control-k>", lambda e: self._cycle_topic())
+        from .history import History
+        self.history = History(self, THEME, FONT, FONT_VI)
+        self._has_line_ids = False  # engines with line ids send en_line/vi_line pairs for the history
+        r.bind("<Control-h>", lambda e: self.history.toggle())
         self._show_mode()
         r.bind("<Escape>", lambda e: self.close())
         r.protocol("WM_DELETE_WINDOW", self.close)
@@ -114,11 +118,15 @@ class Overlay:
         return (FONT, max(9, self.vi_size - 5))
 
     def _dark_frame(self):
+        self._dark_frame_of(self.root)
+
+    @staticmethod
+    def _dark_frame_of(win):
         """Dark title bar and rounded corners (Windows 11 DWM), to match the charcoal window."""
         try:
             import ctypes
-            self.root.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
             for attr, val in ((20, 1), (33, 2)):  # DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE=round
                 v = ctypes.c_int(val)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
@@ -137,12 +145,13 @@ class Overlay:
             self.rule.pack(fill="x", padx=28, pady=(0, 12))
         self.vi.pack(fill="both", expand=True, padx=28, pady=(0, 18))
 
-    def _text(self, font, fg, height, live):
+    def _text(self, font, fg, height, live, old, spacing=(3, 4, 8)):
         # width=1: the box takes the window's width (a default 80-character box was wider than a
         # narrow window, so new words were cut off at the right edge and seemed to arrive late).
         t = tk.Text(self.root, height=height, width=1, wrap="word", bg=THEME["bg"], fg=fg, font=font, bd=0,
-                    highlightthickness=0, cursor="arrow", spacing1=3, spacing2=4, spacing3=8)
+                    highlightthickness=0, cursor="arrow", spacing1=spacing[0], spacing2=spacing[1], spacing3=spacing[2])
         t.tag_configure("partial", foreground=live)
+        t.tag_configure("old", foreground=old)  # older sentences: dimmed
         t.tag_configure("tail", foreground=THEME["vi_tail"])  # words still being heard: may still change
         t.tag_configure("hint", foreground=THEME["status"], font=(FONT, max(11, self.vi_size - 6)))  # empty-box hint
         t.configure(state="disabled")
@@ -226,7 +235,7 @@ class Overlay:
         self._update_hint()
 
     def _show_mode(self):
-        self.root.title(f"Live Caption EN → VI · {self._mode_label()}  (Ctrl+G chế độ · Ctrl+K chủ đề)")
+        self.root.title(f"Live Caption EN → VI · {self._mode_label()}  (Ctrl+H lịch sử · Ctrl+G chế độ · Ctrl+K chủ đề)")
 
     def _clear(self):
         self.en_lines.clear()
@@ -251,6 +260,8 @@ class Overlay:
                 self._heard(now)
                 self.en_lines.append([self._en_break, piece])
                 self._en_break = False
+                if not self._has_line_ids:
+                    self.history.add_plain_en(piece)
             elif text.endswith("\n"):
                 self._en_break = self._vi_break = True  # explicit end of turn: next text starts a paragraph
         elif kind == "vi_final":  # engines without line ids (offline)
@@ -259,8 +270,14 @@ class Overlay:
                 self._vi_auto += 1
                 self.vi_lines[self._vi_auto] = [self._vi_break, piece]
                 self._vi_break = False
+                self.history.add_plain_vi(piece)
+        elif kind == "en_line":  # (line id, English text): only for the history panel
+            self._has_line_ids = True
+            self.history.set_en(*text)
+            return
         elif kind == "vi_line":
             line_id, line_text = text
+            self.history.set_vi(line_id, line_text)
             if line_id <= self._vi_min_id:
                 return  # a late fix of a line that is no longer on screen
             if line_id in self.vi_lines:
@@ -300,6 +317,10 @@ class Overlay:
         at a sentence end. Tk re-wraps a whole paragraph on every change, so one endless paragraph (a talk
         or podcast with no pauses) made each update slower as the meeting went on (03/12/2026: 150
         sentences took >60 s to draw)."""
+        return "".join(self._flow_parts(items))
+
+    def _flow_parts(self, items) -> list:
+        """The pieces of _flow, each with its separator (" " or a new paragraph) in front."""
         out, para = [], 0
         for brk, text in items:  # brk: a silence came before this piece
             if not text:
@@ -313,7 +334,24 @@ class Overlay:
             else:
                 out.append(" " + text)
                 para += len(text) + 1
-        return "".join(out)
+        return out
+
+    # The caption box shows only the newest sentences, large; everything said is in the History panel
+    # (Ctrl+H). 03/12/2026 user: the box was a wall of text, hard to read; dimming old text made
+    # re-reading inconvenient, so old text moved to its own panel instead.
+    MAIN_EN, MAIN_VI = 3, 4  # finished sentences kept in each box (plus the live words)
+
+    def _flow_tokens(self, items, partial="", tail=""):
+        """Tokens of the running text (finished pieces, then the live words on the same line)."""
+        parts = self._flow_parts(items)
+        toks = []
+        for i, p in enumerate(parts):
+            tag = ""  # all bright: older text lives in the History panel (Ctrl+H), not dimmed here
+            toks += [(m.group(0), tag) for m in re.finditer(r"\s*\S+", p.lstrip() if i == 0 else p)]
+        live = self._tokens("", partial, tail)
+        if live and toks and not live[0][0][:1].isspace():
+            live[0] = (" " + live[0][0], live[0][1])  # live words continue the same line
+        return toks + live
 
     def _poll(self):
         now = time.time()
@@ -338,9 +376,9 @@ class Overlay:
             self._hint, self.dirty = hint, True
         if self.dirty:
             self._trim_history()
-            self._target[self.en] = self._tokens(self._flow(self.en_lines), self.state["en_partial"])
-            vi = self._flow(v for _, v in sorted(self.vi_lines.items()))
-            self._target[self.vi] = self._tokens(vi, self.state["vi_partial"], self.state["vi_tail"])
+            self._target[self.en] = self._flow_tokens(self.en_lines[-self.MAIN_EN:], self.state["en_partial"])
+            vi_items = [v for _, v in sorted(self.vi_lines.items())][-self.MAIN_VI:]
+            self._target[self.vi] = self._flow_tokens(vi_items, self.state["vi_partial"], self.state["vi_tail"])
             if self._hint:
                 self._target[self.vi] = [(t, "hint") for t, _ in self._tokens(self._hint)]
             self.dirty = False

@@ -416,6 +416,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             self._line_time[line] = time.time()
             self._line_unit[line] = unit
         self.finals.put((line, unit))
+        self.emit("en_line", (line, unit))  # history panel pairs it with vi_line of the same id
         if self.fast is not None:
             self.fast_q.put((line, unit))
 
@@ -495,6 +496,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             with self._lock:
                 self._line_unit[ln] = new_unit
             self.finals.put((ln, new_unit))
+            self.emit("en_line", (ln, new_unit))  # history panel: corrected English of that line
 
     def _deepgram_transcribe(self, wav: bytes, model: str, vocab: str) -> str:
         """Deepgram pre-recorded API. Names and Singlish words go in as `keyterm` hints."""
@@ -692,8 +694,18 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self.translator.topic = topic
             if self.fast is not None and hasattr(self.fast, "set_topic"):
                 self.fast.set_topic(topic, self.cfg.get("vocabulary", ""))
+            def late(vi_late, model, line=line, merged=tuple(merged)):
+                # Gemini answered after the give-up: it still replaces the offline draft of that line
+                # (only the words that differ change on screen).
+                self._show_line(line, vi_late, True)
+                for m in merged:
+                    self._show_line(m, "", True)
+                self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {model} (trễ)")
             try:
-                vi = self.translator.translate(text, context=self.history)
+                if isinstance(self.translator, GeminiTranslator):
+                    vi = self.translator.translate(text, context=self.history, late=late)
+                else:
+                    vi = self.translator.translate(text, context=self.history)
             except Exception as e:
                 self.emit("error", f"Translate: {str(e)[:120]}")
                 continue

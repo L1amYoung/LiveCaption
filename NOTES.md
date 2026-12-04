@@ -356,3 +356,4 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
 - "freeze up" → "frees up": lỗi của chính Deepgram (cả bản nghe nguyên file). Gemini tự sửa khi dịch ("bị khựng lại");
   bản Gemini về muộn (sau give-up 3.5 s) giờ vẫn thay vào thay vì bị bỏ.
 - Endpoint riêng (Cài đặt › Nâng cao): tunnel 9router model "Highest" dịch hay nhưng 5.5-7.3 s/câu → dùng "Dịch lại cho hay hơn".
+- 04/12 chiều: Release **v1.1.0** (latest) — tên người nói, khung Lịch sử, chốt câu 16/8, Nâng cao (endpoint riêng), ưu tiên bản dịch theo câu. Zip 66 MB, đã kiểm không có config.json/key.

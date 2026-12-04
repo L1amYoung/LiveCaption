@@ -67,6 +67,7 @@
     <a data-jump="s-words">Từ riêng</a>
     <a data-jump="s-display">Hiển thị</a>
     <a data-jump="s-files">Lưu &amp; chuyển máy</a>
+    <a data-jump="s-adv">Nâng cao</a>
     <a class="back" data-act="home">← Quay lại</a>
   </nav>
 
@@ -165,6 +166,49 @@
           </div>
         </div>
         <p class="hint">Qua máy mới? Bấm “Xuất cài đặt” ở máy cũ rồi “Nhập” ở máy mới: từ riêng và tuỳ chỉnh sẽ đi theo.</p>
+      </section>
+
+      <section class="card" id="s-adv">
+        <h3>Nâng cao</h3>
+        <p class="lead">Chọn model dịch, hoặc dùng endpoint riêng của bạn (9router, tunnel, OpenRouter… kiểu OpenAI).</p>
+        <div class="grid2">
+          <div class="field">
+            <label for="f-tmodel">Model dịch chính (Gemini)</label>
+            <select class="input" id="f-tmodel"></select>
+          </div>
+          <div class="field">
+            <label for="f-tbackup">Model dự phòng</label>
+            <select class="input" id="f-tbackup"></select>
+          </div>
+        </div>
+        <div class="toggles" id="toggles3"></div>
+        <div id="custom-box">
+          <div class="field">
+            <label for="f-curl">Địa chỉ endpoint</label>
+            <input class="input" id="f-curl" type="text" spellcheck="false" placeholder="https://…tunnel… hoặc http://127.0.0.1:20128/v1">
+          </div>
+          <div class="field" style="margin-top: 14px">
+            <label for="f-ckey">Key của endpoint</label>
+            <div class="line">
+              <input class="input" id="f-ckey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…">
+              <button type="button" class="pill" data-show="f-ckey">Hiện</button>
+            </div>
+          </div>
+          <div class="field" style="margin-top: 14px">
+            <label for="f-cmodel">Model <span class="muted" id="cmodels-state"></span></label>
+            <div class="line">
+              <select class="input" id="f-cmodel"></select>
+              <button type="button" class="pill" data-act="cmodels">Tải lại</button>
+              <button type="button" class="pill" data-act="ctest">Kiểm tra</button>
+            </div>
+            <span class="result" id="r-custom" style="min-width: 0"></span>
+          </div>
+          <div class="field" style="margin-top: 14px">
+            <span class="label" id="cuse-label">Dùng để</span>
+            <div class="row" role="radiogroup" aria-labelledby="cuse-label" id="cuses"></div>
+            <p class="hint" id="cuse-hint"></p>
+          </div>
+        </div>
       </section>
     </div>
 

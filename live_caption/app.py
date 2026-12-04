@@ -216,7 +216,7 @@ def main(argv=None):
                         rec.unlink()  # do not keep the meeting audio
                     except Exception as e:
                         print("Accurate transcript failed (recording kept at", rec, "):", e)
-                if cfg.get("summarize_on_exit") and cfg.get("gemini_api_key"):
+                if cfg.get("summarize_on_exit") and (cfg.get("gemini_api_key") or (cfg.get("custom_enabled") and cfg.get("custom_model"))):
                     from .summarize import summarize_file
                     try:
                         print("Summary saved:", summarize_file(cfg, src))

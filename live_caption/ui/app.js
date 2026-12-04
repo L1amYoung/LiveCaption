@@ -58,7 +58,7 @@ function pills(container, items, current, pick) {
       "aria-checked": String(on), on: { click: () => pick(id) } }, label));
   }
 }
-function switches(container, items) {
+function switches(container, items, onChange) {
   container.replaceChildren();
   for (const [key, label, hint] of items) {
     const row = el("div", { class: "toggle" });
@@ -67,7 +67,10 @@ function switches(container, items) {
     const sw = el("button", { type: "button", class: "switch", role: "switch", "aria-label": label,
       "aria-checked": String(!!form[key]) });
     sw.append(el("i"));
-    sw.addEventListener("click", () => { form[key] = !form[key]; sw.setAttribute("aria-checked", String(form[key])); });
+    sw.addEventListener("click", () => {
+      form[key] = !form[key]; sw.setAttribute("aria-checked", String(form[key]));
+      if (onChange) onChange(key, form[key]);
+    });
     row.append(text, sw);
     container.append(row);
   }
@@ -137,6 +140,7 @@ function openSettings(jump) {
   const showRanges = () => { $("v-font").textContent = font.value; $("v-opacity").textContent = op.value + "%"; };
   font.oninput = showRanges; op.oninput = showRanges; showRanges();
   $("f-tdir").value = form.transcript_dir || "transcripts";
+  renderAdvanced();
   renderModels();
 
   $("home").hidden = true;
@@ -146,6 +150,54 @@ function openSettings(jump) {
   if (jump) target.scrollIntoView();
   if (jump === "s-keys") $(form.deepgram_api_key ? "k-gemini" : "k-deepgram").focus();
 }
+// ---------------------------------------------------------------- Nâng cao
+const CUSTOM_HINTS = {
+  refine: "Gemini dịch nhanh như thường; vài giây sau model của bạn dịch lại và chỉ thay những từ khác. Hợp với model chậm nhưng hay.",
+  translate: "Model của bạn dịch trước, Gemini chạy song song: câu nào về trước thì hiện. Hợp với model nhanh (dưới ~2 s).",
+  minutes: "Chỉ dùng để viết biên bản sau buổi họp; phụ đề vẫn dịch bằng Gemini.",
+};
+function renderAdvanced() {
+  const s = state;
+  for (const [id, key] of [["f-tmodel", "translate_model"], ["f-tbackup", "translate_backup"]]) {
+    const sel = $(id); sel.replaceChildren();
+    for (const [m, label] of s.gemini_models) sel.append(el("option", { value: m }, label));
+    sel.value = form[key];
+  }
+  switches($("toggles3"), [["custom_enabled", "Dùng endpoint riêng", "9router qua tunnel, OpenRouter, server riêng… (kiểu OpenAI)"]],
+    () => { $("custom-box").hidden = !form.custom_enabled; if (form.custom_enabled) loadCustomModels(); });
+  $("custom-box").hidden = !form.custom_enabled;
+  $("f-curl").value = form.custom_base_url || "";
+  $("f-ckey").value = form.custom_api_key || "";
+  setCustomModels(form.custom_model ? [form.custom_model] : [], form.custom_model);
+  $("r-custom").textContent = ""; $("r-custom").className = "result";
+  const usePick = (id) => { form.custom_use = id; pills($("cuses"), s.custom_uses, id, usePick); $("cuse-hint").textContent = CUSTOM_HINTS[id]; };
+  usePick(form.custom_use || "refine");
+  if (form.custom_enabled && form.custom_base_url && form.custom_api_key) loadCustomModels();
+}
+function setCustomModels(list, keep) {
+  const sel = $("f-cmodel"); sel.replaceChildren();
+  if (!list.length) sel.append(el("option", { value: "" }, "— dán địa chỉ và key, app tự tải danh sách —"));
+  for (const m of list) sel.append(el("option", { value: m }, m));
+  sel.value = list.includes(keep) ? keep : (list[0] || "");
+}
+async function loadCustomModels() {
+  const url = $("f-curl").value.trim(), key = $("f-ckey").value.trim();
+  const st = $("cmodels-state");
+  if (!url || !key) { st.textContent = ""; return; }
+  st.textContent = "· đang tải danh sách…";
+  const res = await api.list_models(url, key);
+  if (res.ok) {
+    setCustomModels(res.models, $("f-cmodel").value || form.custom_model);
+    st.textContent = `· ${res.models.length} model`;
+  } else {
+    st.textContent = "· " + res.error;
+  }
+}
+// URL / key typed or pasted: fetch the model list by itself (short pause so it is not asked per keystroke)
+for (const id of ["f-curl", "f-ckey"]) {
+  $(id).addEventListener("input", () => { clearTimeout(loadCustomModels.t); loadCustomModels.t = setTimeout(loadCustomModels, 600); });
+}
+
 function readForm() {
   form.deepgram_api_key = $("k-deepgram").value.trim();
   form.gemini_api_key = $("k-gemini").value.trim();
@@ -156,6 +208,11 @@ function readForm() {
   form.font_size = parseInt($("f-font").value, 10);
   form.opacity = parseInt($("f-opacity").value, 10) / 100;
   form.transcript_dir = $("f-tdir").value.trim() || "transcripts";
+  form.translate_model = $("f-tmodel").value;
+  form.translate_backup = $("f-tbackup").value;
+  form.custom_base_url = $("f-curl").value.trim();
+  form.custom_api_key = $("f-ckey").value.trim();
+  form.custom_model = $("f-cmodel").value;
   return form;
 }
 function closeSettings() {
@@ -181,6 +238,14 @@ const ACTIONS = {
   home: () => closeSettings(),
   transcripts: () => api.open_transcripts(),
   pickdir: async () => { const d = await api.pick_dir(); if (d) $("f-tdir").value = d; },
+  cmodels: () => loadCustomModels(),
+  ctest: async () => {
+    const r = $("r-custom");
+    if (!$("f-cmodel").value) { r.className = "result bad"; r.textContent = "chưa có model"; return; }
+    r.className = "result"; r.textContent = "đang dịch thử một câu…";
+    const [ok, msg] = await api.test_custom($("f-curl").value, $("f-ckey").value, $("f-cmodel").value);
+    r.className = "result " + (ok ? "ok" : "bad"); r.textContent = msg;
+  },
   save: async () => {
     const res = await api.save(readForm());
     state = res;

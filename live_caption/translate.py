@@ -5,6 +5,7 @@
   may be rate limited). Fast, sentence by sentence, no context, weak on IT terms.
 - offline (Argos): on this PC, shown first while Gemini works (see ArgosTranslator).
 """
+import json
 import re
 import threading
 import time
@@ -145,6 +146,61 @@ def build_user_prompt(text: str, context=None, glossary: str = "", n_context: in
     return user + f"NEW text:\n{text}"
 
 
+CUSTOM_PREFIX = "custom:"  # a model named "custom:ag/gemini-4-hydrogen-low" goes to the custom endpoint
+
+
+def chat(base_url, api_key, model, messages, timeout=20, temperature=0.2) -> str:
+    """One chat completion on an OpenAI-compatible endpoint (9router, a tunnel, OpenRouter…).
+    9router may answer as SSE even with stream=false, so both shapes are read."""
+    url = base_url.rstrip("/")
+    url += "/chat/completions" if url.endswith("/v1") else "/v1/chat/completions"
+    r = requests.post(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=timeout,
+                      json={"model": model, "messages": messages, "temperature": temperature, "stream": False})
+    r.raise_for_status()
+    raw = r.content.decode("utf-8", "replace")
+    if raw.lstrip().startswith("data:"):
+        out = []
+        for line in raw.splitlines():
+            if line.startswith("data:") and "[DONE]" not in line:
+                for c in json.loads(line[5:]).get("choices", []):
+                    out.append((c.get("delta") or {}).get("content") or "")
+        return "".join(out).strip()
+    return (json.loads(raw)["choices"][0]["message"].get("content") or "").strip()
+
+
+def list_custom_models(base_url, api_key) -> list:
+    url = base_url.rstrip("/")
+    url += "/models" if url.endswith("/v1") else "/v1/models"
+    r = requests.get(url, headers={"Authorization": f"Bearer {api_key}"}, timeout=15)
+    r.raise_for_status()
+    return [m.get("id") for m in r.json().get("data", []) if m.get("id")]
+
+
+GEMINI_MODELS = [("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite · nhanh (mặc định)"),
+                 ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite · dự phòng"),
+                 ("gemini-flash-lite-latest", "Gemini Flash-Lite latest"),
+                 ("gemini-3.5-flash", "Gemini 3.5 Flash · hay hơn, chậm hơn")]
+
+
+def translate_models(cfg) -> tuple:
+    """(model list for GeminiTranslator, custom endpoint or None) from the settings."""
+    main = cfg.get("translate_model") or (cfg.get("gemini_translate_models") or ["gemini-3.5-flash-lite"])[0]
+    backup = cfg.get("translate_backup") or "gemini-3.1-flash-lite"
+    models = [main] + ([backup] if backup != main else [])
+    custom = None
+    if cfg.get("custom_enabled") and cfg.get("custom_base_url") and cfg.get("custom_model"):
+        custom = {"base_url": cfg["custom_base_url"], "api_key": cfg.get("custom_api_key", "")}
+        use = cfg.get("custom_use", "translate")
+        name = CUSTOM_PREFIX + cfg["custom_model"]
+        if use == "translate":
+            models = [name] + models
+        elif use == "backup":
+            models = models[:1] + [name] + models[1:]
+    if not cfg.get("gemini_api_key"):
+        models = [m for m in models if m.startswith(CUSTOM_PREFIX)]
+    return models, custom
+
+
 class GoogleTranslator:
     def __init__(self, target="vi", source="en"):
         self.target, self.source = target, source
@@ -169,8 +225,11 @@ class GeminiTranslator:
       Google free is used (weak on IT terms: "staging" -> "dàn dựng").
     """
 
-    def __init__(self, api_key, models, glossary="", target="vi", rpm=14, fallback=None):
+    def __init__(self, api_key, models, glossary="", target="vi", rpm=14, fallback=None, custom=None):
+        """`custom`: {"base_url", "api_key"} of an OpenAI-compatible endpoint (e.g. 9router behind a
+        tunnel); models named "custom:<id>" in `models` go there (Cài đặt › Nâng cao)."""
         self.api_key, self.models, self.glossary = api_key, models, glossary
+        self.custom = custom or {}
         self.rpm = rpm
         self.fallback = fallback or GoogleTranslator(target=target)
         self.fallback_name = "offline" if fallback is not None else "google"
@@ -180,16 +239,18 @@ class GeminiTranslator:
         self._pool = ThreadPoolExecutor(max_workers=6)
         self.last_model = None
         self.last_error = ""
-        self._sent = {m: [] for m in models}       # request times in the last minute
-        self._rest_until = {m: 0.0 for m in models}
+        self._sent: dict = {}        # model -> request times in the last minute
+        self._rest_until: dict = {}  # model -> time it may be asked again (after 429)
         self._lock = threading.Lock()
 
     def _budget(self, model) -> int:
         now = time.time()
         with self._lock:
-            self._sent[model] = [t for t in self._sent[model] if now - t < 60]
-            if now < self._rest_until[model]:
+            self._sent[model] = [t for t in self._sent.get(model, []) if now - t < 60]
+            if now < self._rest_until.get(model, 0.0):
                 return 0
+            if model.startswith(CUSTOM_PREFIX):
+                return 60 - len(self._sent[model])  # own endpoint: no free-tier limit to respect
             return self.rpm - len(self._sent[model])
 
     def spare_capacity(self) -> float:
@@ -210,7 +271,25 @@ class GeminiTranslator:
     def _call(self, model, body):
         """One request. Returns the translation, or None (and records why)."""
         with self._lock:
-            self._sent[model].append(time.time())
+            self._sent.setdefault(model, []).append(time.time())
+        if model.startswith(CUSTOM_PREFIX):
+            try:
+                messages = [{"role": "system", "content": body["systemInstruction"]["parts"][0]["text"]},
+                            {"role": "user", "content": body["contents"][0]["parts"][0]["text"]}]
+                out = chat(self.custom["base_url"], self.custom["api_key"], model[len(CUSTOM_PREFIX):], messages,
+                           timeout=20, temperature=body["generationConfig"]["temperature"])
+                if out:
+                    return out
+                self.last_error = f"{model}: empty answer"
+            except requests.HTTPError as e:
+                code = e.response.status_code
+                self.last_error = f"{model}: HTTP {code}"
+                if code in (429, 503):
+                    with self._lock:
+                        self._rest_until[model] = time.time() + 60
+            except (requests.RequestException, KeyError, IndexError, ValueError) as e:
+                self.last_error = f"{model}: {type(e).__name__}"
+            return None
         try:
             r = requests.post(GEMINI_URL.format(model=model), headers={"x-goog-api-key": self.api_key},
                               json=body, timeout=15)
@@ -238,17 +317,33 @@ class GeminiTranslator:
                     return f.result()
         return None
 
+    def _body(self, text, context):
+        prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
+        if self.profile == "meeting":
+            prompt = meeting_prompt(self.topic)
+        return {"systemInstruction": {"parts": [{"text": prompt}]},
+                "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
+                "generationConfig": {"temperature": 0.2}}
+
+    def refine(self, model, text, context, done):
+        """Ask a slower, better model (e.g. "custom:Highest" behind a tunnel, ~5-7 s) in the background;
+        `done(better)` replaces the line when it answers (Cài đặt › Nâng cao › Dịch lại cho hay hơn)."""
+        body = self._body(text, context)
+
+        def run():
+            if self._budget(model) <= 0:
+                return
+            out = self._call(model, body)
+            if out:
+                done(out)
+        self._pool.submit(run)
+
     def translate(self, text: str, context=None, late=None) -> str:
         """Best translation within give_up_s, else the fallback's. `late(text, model)`, when given, is
         called if a Gemini answer still arrives after the give-up (04/12/2026: on the slower backup
         model, ~3.4 s, answers came just after the 3.5 s give-up and were thrown away, so a wrong
         offline draft such as "frees up" -> "thoải mái" stayed on screen)."""
-        prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
-        if self.profile == "meeting":
-            prompt = meeting_prompt(self.topic)
-        body = {"systemInstruction": {"parts": [{"text": prompt}]},
-                "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
-                "generationConfig": {"temperature": 0.2}}
+        body = self._body(text, context)
         self.last_error = ""
         models = [m for m in self.models if self._budget(m) > 0]
         futures, start = {}, time.time()
@@ -383,8 +478,16 @@ def make_offline_translator(cfg, root):
 
 def make_translator(cfg) -> object:
     kind = cfg.get("translator", "google")
-    if kind == "gemini" and cfg.get("gemini_api_key"):
-        models = cfg.get("gemini_translate_models", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
-        return GeminiTranslator(cfg["gemini_api_key"], models, cfg.get("vocabulary", ""),
-                                cfg.get("target_language", "vi"), rpm=int(cfg.get("gemini_rpm", 14)))
+    models, custom = translate_models(cfg)
+    if kind == "gemini" and models:
+        return GeminiTranslator(cfg.get("gemini_api_key", ""), models, cfg.get("vocabulary", ""),
+                                cfg.get("target_language", "vi"), rpm=int(cfg.get("gemini_rpm", 14)), custom=custom)
     return GoogleTranslator(target=cfg.get("target_language", "vi"))
+
+
+def refine_model(cfg):
+    """"custom:<id>" when the custom endpoint should re-translate every line (Nâng cao › Dịch lại cho hay hơn)."""
+    if cfg.get("custom_enabled") and cfg.get("custom_base_url") and cfg.get("custom_model") \
+            and cfg.get("custom_use", "refine") == "refine":
+        return CUSTOM_PREFIX + cfg["custom_model"]
+    return None

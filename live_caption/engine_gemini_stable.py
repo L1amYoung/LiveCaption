@@ -124,11 +124,12 @@ class GeminiStableEngine(GeminiLiveEngine):
         elif isinstance(translator, GeminiTranslator):
             self.translator = translator
         else:
+            from .translate import translate_models
+            models, custom = translate_models(cfg)  # Cài đặt › Nâng cao: Gemini models + own endpoint
             self.translator = GeminiTranslator(
-                cfg["gemini_api_key"],
-                cfg.get("gemini_translate_models", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]),
+                cfg.get("gemini_api_key", ""), models,
                 cfg.get("vocabulary", ""), cfg.get("target_language", "vi"),
-                rpm=int(cfg.get("gemini_rpm", 14)), fallback=fast)
+                rpm=int(cfg.get("gemini_rpm", 14)), fallback=fast, custom=custom)
         if isinstance(self.translator, GeminiTranslator):
             self.translator.profile = cfg.get("profile", "meeting")  # "game": dialogue style, 6 lines of context
         self._next_line = 0
@@ -719,6 +720,16 @@ class GeminiStableEngine(GeminiLiveEngine):
                     self._show_line(m, "", True)  # their text is now inside `line`
             note = f" ({self.translator.last_error})" if used in ("google", "offline") else ""
             self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {used}{note}")
+            from .translate import refine_model
+            better = refine_model(self.cfg)
+            if better and isinstance(self.translator, GeminiTranslator) and used != better:
+                # Slower, better model (own endpoint): re-translate this line in the background; when it
+                # answers (~5-7 s) only the words that differ change on screen.
+                def done(vi_better, line=line, merged=tuple(merged)):
+                    self._show_line(line, vi_better, True)
+                    for m in merged:
+                        self._show_line(m, "", True)
+                self.translator.refine(better, text, self.history[:-1], done)
 
     def _current_topic(self, text: str) -> str:
         """Meeting template for this line. "auto": detected from the last few sentences."""

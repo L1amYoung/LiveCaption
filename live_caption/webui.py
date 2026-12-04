@@ -29,10 +29,17 @@ STYLES = [("fast", "Nhanh"), ("balanced", "Cân bằng"), ("steady", "Ít nhảy
 # Fields the settings page may change (anything else in config.json is left alone).
 EDITABLE = ("deepgram_api_key", "gemini_api_key", "engine", "device", "second_pass", "accurate_transcript",
             "summarize_on_exit", "offline_translation", "vocabulary", "game_vocabulary", "font_size", "opacity",
-            "caption_style", "show_english", "transcript_dir", "theme", "topic")
+            "caption_style", "show_english", "transcript_dir", "theme", "topic",
+            # Nâng cao: Gemini models + an own OpenAI-compatible endpoint (9router behind a tunnel…)
+            "translate_model", "translate_backup", "custom_enabled", "custom_base_url", "custom_api_key",
+            "custom_model", "custom_use")
 DEFAULTS = {"engine": "deepgram", "second_pass": True, "accurate_transcript": True, "summarize_on_exit": True,
             "offline_translation": False, "font_size": 20, "opacity": 0.97, "caption_style": "fast",
-            "show_english": True, "transcript_dir": "transcripts", "theme": "auto", "topic": "auto"}
+            "show_english": True, "transcript_dir": "transcripts", "theme": "auto", "topic": "auto",
+            "translate_model": "gemini-3.5-flash-lite", "translate_backup": "gemini-3.1-flash-lite",
+            "custom_enabled": False, "custom_base_url": "", "custom_api_key": "", "custom_model": "",
+            "custom_use": "refine"}
+CUSTOM_USES = [("refine", "Dịch lại cho hay hơn (chậm)"), ("translate", "Dịch chính"), ("minutes", "Chỉ viết biên bản")]
 PORTABLE_SKIP = ("device", "transcript_dir", "offline_models")  # differ per computer
 
 
@@ -41,8 +48,9 @@ def need_keys(cfg) -> list:
     out = []
     if eng == "deepgram" and not cfg.get("deepgram_api_key"):
         out.append("Deepgram")
-    if eng != "offline" and not cfg.get("gemini_api_key"):
-        out.append("Gemini")  # translation and minutes
+    own = cfg.get("custom_enabled") and cfg.get("custom_model") and cfg.get("custom_use") == "translate"
+    if eng != "offline" and not cfg.get("gemini_api_key") and not own:
+        out.append("Gemini")  # translation and minutes (not needed when the own endpoint translates)
     return out
 
 
@@ -70,7 +78,9 @@ class Api:
         if self._models["busy"] is False and not self._models["error"]:
             from .models import missing, packages_missing
             self._models["ready"] = not missing() and not packages_missing()
+        from .translate import GEMINI_MODELS
         return {"cfg": view, "engines": ENGINES, "devices": audio_devices(), "topics": TOPICS, "styles": STYLES,
+                "gemini_models": GEMINI_MODELS, "custom_uses": CUSTOM_USES,
                 "models": dict(self._models), "need_keys": need_keys(cfg),
                 "engine_label": ENGINE_SHORT.get(cfg.get("engine", "deepgram"), "")}
 
@@ -103,6 +113,33 @@ class Api:
     def test_key(self, kind, key):
         ok, msg = test_key(kind, key)
         return [ok, msg.replace(" ✓", "")]
+
+    # ------------------------------------------------------------ own endpoint (Nâng cao)
+    def list_models(self, base_url, key):
+        """Models the endpoint offers (called as soon as URL + key are filled in)."""
+        from .translate import list_custom_models
+        try:
+            return {"ok": True, "models": list_custom_models(base_url.strip(), key.strip())}
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            msg = {401: "sai key", 403: "key bị từ chối"}.get(code, f"HTTP {code}" if code else "không kết nối được")
+            return {"ok": False, "error": msg}
+
+    def test_custom(self, base_url, key, model):
+        """Translate one sentence: shows the time it takes and the result."""
+        import time
+        from .translate import chat
+        t = time.time()
+        try:
+            out = chat(base_url.strip(), key.strip(), model, [
+                {"role": "system", "content": "Translate the user's English to natural Vietnamese. Output only the translation."},
+                {"role": "user", "content": "Can we push the release to Friday? QA still found two bugs."}], timeout=60)
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            return [False, f"lỗi: {'HTTP ' + str(code) if code else type(e).__name__}"]
+        s = time.time() - t
+        speed = "nhanh, dịch chính được" if s < 2 else ("hợp để dịch lại cho hay hơn" if s < 12 else "chậm, nên chỉ viết biên bản")
+        return [True, f"{s:.1f} s · {speed} · “{out[:80]}”"]
 
     def title_bar(self, dark):
         """Dark/light Windows title bar to match the page (DWMWA_USE_IMMERSIVE_DARK_MODE)."""

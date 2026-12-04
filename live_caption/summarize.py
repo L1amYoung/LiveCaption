@@ -52,8 +52,21 @@ def summarize_text(cfg: dict, english: str) -> str:
     vocab = f"Names and terms that may appear: {cfg['vocabulary']}\n" if cfg.get("vocabulary") else ""
     prompt = PROMPT.format(vocab=vocab, transcript=english)
     errors = []
+    # Own endpoint first when it is switched on (Cài đặt › Nâng cao): better minutes, and it does not
+    # use the Gemini key's free quota (20 summaries/day).
+    if cfg.get("custom_enabled") and cfg.get("custom_base_url") and cfg.get("custom_model"):
+        from .translate import chat
+        try:
+            out = chat(cfg["custom_base_url"], cfg.get("custom_api_key", ""), cfg["custom_model"],
+                       [{"role": "user", "content": prompt}], timeout=240)
+            if out:
+                return out
+            errors.append(f"{cfg['custom_model']}: empty answer")
+        except Exception as e:
+            code = getattr(getattr(e, "response", None), "status_code", None)
+            errors.append(f"{cfg['custom_model']}: {f'HTTP {code}' if code else type(e).__name__}")
     if not cfg.get("gemini_api_key"):
-        raise RuntimeError("Missing gemini_api_key")
+        raise RuntimeError("All summary models failed: " + "; ".join(errors) if errors else "Missing gemini_api_key")
     body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.2}}
     first = cfg.get("gemini_summary_model", FALLBACK_MODELS[0])
     models = [first] + [m for m in FALLBACK_MODELS if m != first]

@@ -133,6 +133,9 @@ class GeminiStableEngine(GeminiLiveEngine):
         if isinstance(self.translator, GeminiTranslator):
             self.translator.profile = cfg.get("profile", "meeting")  # "game": dialogue style, 6 lines of context
         self._next_line = 0
+        self._line_gen: dict = {}  # line -> number of the latest translation request (see _translate_worker)
+        self._line_q: dict = {}    # line -> quality of the translation on screen
+        self._q_lock = threading.Lock()
         self._topic_now = "general"  # detected topic when cfg["topic"] == "auto"
         self._turn_committed: list = []
         self._vi_cache: dict = {}  # sentence -> offline translation
@@ -695,13 +698,30 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self.translator.topic = topic
             if self.fast is not None and hasattr(self.fast, "set_topic"):
                 self.fast.set_topic(topic, self.cfg.get("vocabulary", ""))
-            def late(vi_late, model, line=line, merged=tuple(merged)):
-                # Gemini answered after the give-up: it still replaces the offline draft of that line
-                # (only the words that differ change on screen).
-                self._show_line(line, vi_late, True)
+            # Each request for a line gets a number; a translation shows only if it belongs to the latest
+            # request (the English of the line may have been fixed since) and is not worse than what is
+            # on screen: 0 offline/Google < 1 Gemini < 2 own endpoint ("Highest"). Without this a line
+            # changed 3-4 times and a later Gemini answer overwrote the better Highest one (04/12/2026).
+            with self._q_lock:
+                gen = self._line_gen.get(line, 0) + 1
+                self._line_gen[line] = gen
+                self._line_q[line] = -1
+
+            def put(q, vi_text, gen=gen, line=line, merged=tuple(merged)):
+                with self._q_lock:
+                    if self._line_gen.get(line) != gen or q < self._line_q.get(line, -1):
+                        return False
+                    self._line_q[line] = q
+                self._show_line(line, vi_text, True)
                 for m in merged:
-                    self._show_line(m, "", True)
-                self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {model} (trễ)")
+                    self._show_line(m, "", True)  # their text is now inside `line`
+                return True
+
+            def late(vi_late, model, put=put):  # put bound now: the loop redefines it for later lines
+                # Gemini answered after the give-up: it still replaces the offline/Google draft
+                # (only the words that differ change on screen).
+                if put(1, vi_late):
+                    self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {model} (trễ)")
             try:
                 if isinstance(self.translator, GeminiTranslator):
                     vi = self.translator.translate(text, context=self.history, late=late)
@@ -715,9 +735,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             if used == "offline" and self.fast is not None and not merged:
                 pass  # Gemini did not answer: the offline line (already shown or due) stays
             else:
-                self._show_line(line, vi, True)
-                for m in merged:
-                    self._show_line(m, "", True)  # their text is now inside `line`
+                put(0 if used in ("google", "offline") else 1, vi)
             note = f" ({self.translator.last_error})" if used in ("google", "offline") else ""
             self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {used}{note}")
             from .translate import refine_model
@@ -725,11 +743,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             if better and isinstance(self.translator, GeminiTranslator) and used != better:
                 # Slower, better model (own endpoint): re-translate this line in the background; when it
                 # answers (~5-7 s) only the words that differ change on screen.
-                def done(vi_better, line=line, merged=tuple(merged)):
-                    self._show_line(line, vi_better, True)
-                    for m in merged:
-                        self._show_line(m, "", True)
-                self.translator.refine(better, text, self.history[:-1], done)
+                self.translator.refine(better, text, self.history[:-1], lambda vi_better, put=put: put(2, vi_better))
 
     def _current_topic(self, text: str) -> str:
         """Meeting template for this line. "auto": detected from the last few sentences."""

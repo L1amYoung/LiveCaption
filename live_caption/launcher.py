@@ -159,7 +159,7 @@ class Settings(tk.Toplevel):
         for key, label, default in (("second_pass", "Tự sửa phụ đề sau vài giây (nghe lại, chính xác hơn)", True),
                                     ("accurate_transcript", "Transcript chính xác + tách người nói khi tắt app", True),
                                     ("summarize_on_exit", "Biên bản tiếng Việt sau buổi họp", True),
-                                    ("offline_translation", "Dịch tạm offline ngay trên máy (hiện nhanh)", True)):
+                                    ("offline_translation", "Dịch tạm offline ngay trên máy (hiện nhanh)", False)):
             var = tk.BooleanVar(value=bool(cfg.get(key, default)))
             ttk.Checkbutton(body, text=label, variable=var, style="Switch.TCheckbutton").grid(
                 row=self.row, column=0, columnspan=3, sticky="w", pady=4)
@@ -240,9 +240,8 @@ class Settings(tk.Toplevel):
                 return
             c = load_cfg()
             c.pop("offline_models", None)
-            c["offline_translation"] = True
             save_cfg(c)
-            self.after(0, lambda: (self.flags["offline_translation"].set(True), self.model_btn.pack_forget()))
+            self.after(0, self.model_btn.pack_forget)
             say("Model offline: ✓ đã tải", OK)
             self.after(0, self.on_saved)
         threading.Thread(target=run, daemon=True).start()
@@ -423,7 +422,6 @@ class Launcher:
                 return
             c = load_cfg()
             c.pop("offline_models", None)
-            c["offline_translation"] = True
             save_cfg(c)
             self.root.after(1500, self._refresh)
         threading.Thread(target=run, daemon=True).start()

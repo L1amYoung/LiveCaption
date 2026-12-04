@@ -31,7 +31,7 @@ EDITABLE = ("deepgram_api_key", "gemini_api_key", "engine", "device", "second_pa
             "summarize_on_exit", "offline_translation", "vocabulary", "game_vocabulary", "font_size", "opacity",
             "caption_style", "show_english", "transcript_dir", "theme", "topic")
 DEFAULTS = {"engine": "deepgram", "second_pass": True, "accurate_transcript": True, "summarize_on_exit": True,
-            "offline_translation": True, "font_size": 20, "opacity": 0.97, "caption_style": "fast",
+            "offline_translation": False, "font_size": 20, "opacity": 0.97, "caption_style": "fast",
             "show_english": True, "transcript_dir": "transcripts", "theme": "auto", "topic": "auto"}
 PORTABLE_SKIP = ("device", "transcript_dir", "offline_models")  # differ per computer
 
@@ -177,7 +177,6 @@ class Api:
                 install(progress)
                 cfg = load_cfg()
                 cfg.pop("offline_models", None)
-                cfg.setdefault("offline_translation", True)
                 save_cfg(cfg)
                 self._models.update(ready=True, busy=False, pct=100, text="Bản dịch trên máy đã sẵn sàng")
             except Exception as e:

@@ -180,7 +180,7 @@ class GeminiStableEngine(GeminiLiveEngine):
 
     def start(self):
         # Load the offline model here (start() runs off the UI thread; first load ~9 s from disk).
-        if self.fast is None and self.cfg.get("offline_translation", True):
+        if self.fast is None and self.cfg.get("offline_translation", False):
             from .translate import make_offline_translator
             try:
                 from .app import ROOT

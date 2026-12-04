@@ -42,7 +42,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .it { font-style: italic; }
 .muted { color: var(--ink-3); }
 [hidden] { display: none !important; }
-:focus-visible { outline: 2px solid var(--ok-dot); outline-offset: 2px; }
+/* Focus ring only for keyboard use, and soft: a thick green ring stayed around "Hiện/Ẩn" after a mouse click. */
+:focus { outline: none; }
+.pill:focus-visible, .mode:focus-visible, .switch:focus-visible, .nav a:focus-visible {
+  outline: none; box-shadow: 0 0 0 3px var(--hover), 0 0 0 1px var(--ok-dot);
+}
 
 /* ---------- buttons */
 .pill {
@@ -56,6 +60,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .pill.on, .pill.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .pill.primary { height: 44px; padding: 0 26px; font-weight: 500; }
 .pill:disabled { opacity: 0.5; cursor: default; }
+[data-show] { min-width: 72px; justify-content: center; }  /* "Hiện" / "Ẩn": same width, nothing shifts */
 
 /* ---------- start view */
 #home { height: 100%; overflow-y: auto; }

@@ -10,3 +10,5 @@ logs/
 build/
 dist/
 .venv-build/
+/LiveCaption.exe
+/_internal/

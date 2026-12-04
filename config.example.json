@@ -22,5 +22,6 @@
   "game_summarize": false,
   "caption_style": "fast",
   "deepgram_api_key": "",
-  "topic": "auto"
+  "topic": "auto",
+  "offline_translation": false
 }

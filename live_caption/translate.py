@@ -359,7 +359,7 @@ class ArgosTranslator:
 
 
 def make_offline_translator(cfg, root):
-    if cfg.get("offline_translation", True) and ArgosTranslator.available(root):
+    if cfg.get("offline_translation", False) and ArgosTranslator.available(root):
         return ArgosTranslator(root, cfg.get("vocabulary", ""), cfg.get("topic", DEFAULT_TOPIC))
     return None
 

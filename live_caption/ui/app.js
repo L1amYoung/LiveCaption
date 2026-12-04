@@ -207,6 +207,7 @@ document.addEventListener("click", async (e) => {
     const inp = $(t.dataset.show);
     inp.type = inp.type === "password" ? "text" : "password";
     t.textContent = inp.type === "password" ? "Hiện" : "Ẩn";
+    if (e.detail > 0) t.blur();  // mouse click: no lingering focus ring
     return;
   }
   if (t.dataset.test) {

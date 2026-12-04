@@ -87,11 +87,16 @@ class DeepgramEngine(GeminiStableEngine):
                 alt = ((msg.get("channel") or {}).get("alternatives") or [{}])[0]
                 text = self._clean(alt.get("transcript", "")) or ""
                 if msg.get("is_final"):
-                    spk = self._speaker_of(alt.get("words") or [])
-                    if text and self._segs and spk is not None and self._seg_spk is not None and spk != self._seg_spk:
-                        self._end_sentence()  # another person speaks: their words start a new line
-                    if text:
-                        self._segs.append(text)
+                    runs = self._speaker_runs(alt.get("words") or [])
+                    if not runs:  # no diarize: the whole piece, as before
+                        runs = [(None, text)] if text else []
+                    for spk, piece in runs:
+                        piece = self._clean(piece) or ""
+                        if not piece:
+                            continue
+                        if self._segs and spk is not None and self._seg_spk is not None and spk != self._seg_spk:
+                            self._end_sentence()  # another person speaks: their words start a new line
+                        self._segs.append(piece)
                         if self._seg_spk is None:
                             self._seg_spk = spk
                     shown = " ".join(self._segs)
@@ -120,6 +125,37 @@ class DeepgramEngine(GeminiStableEngine):
         n = len(text.split())
         return n >= int(self.cfg.get("deepgram_max_words", 16)) or (
             n >= int(self.cfg.get("deepgram_min_words", 8)) and text[-1:] in ".?!")
+
+    BACKCHANNEL_WORDS = 2  # "Yeah.", "Mhmm", "Uh-huh" of the other person stay in the current line
+
+    def _speaker_runs(self, words):
+        """A finished piece split where the speaker changes, word by word (04/12/2026, a two-person
+        lesson video: taking the majority speaker of a whole piece glued "go. Let's go." of one person
+        to "My mom is much more high stress" of the other). Runs of 1-2 words by someone else are short
+        replies said over the speaker: they join the surrounding run instead of starting a new line."""
+        if not words or not any(isinstance(w.get("speaker"), int) for w in words):
+            return []
+        runs = []  # [speaker, [words]]
+        for w in words:
+            spk = w.get("speaker")
+            if runs and (spk == runs[-1][0] or not isinstance(spk, int)):
+                runs[-1][1].append(w)
+            else:
+                runs.append([spk, [w]])
+        current = self._seg_spk
+        merged = []
+        for i, (spk, ws) in enumerate(runs):
+            prev_spk = merged[-1][0] if merged else current
+            if len(ws) <= self.BACKCHANNEL_WORDS and prev_spk is not None and spk != prev_spk:
+                if merged:
+                    merged[-1][1].extend(ws)
+                    continue
+                spk = prev_spk  # at the start: belongs to whoever was already talking
+            if merged and merged[-1][0] == spk:
+                merged[-1][1].extend(ws)
+            else:
+                merged.append([spk, list(ws)])
+        return [(spk, " ".join(w.get("punctuated_word") or w.get("word", "") for w in ws)) for spk, ws in merged]
 
     @staticmethod
     def _speaker_of(words):

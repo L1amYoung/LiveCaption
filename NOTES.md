@@ -343,3 +343,16 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
 2. Tuỳ chọn: extension Chrome (người dùng đã hỏi, chưa làm); bắt thêm mic; đóng gói `.exe`.
 
 - 04/12: đăng Release v1.0.0 (LiveCaption.zip 66 MB) lên GitHub; repo đang PUBLIC. Đăng lại: build, dọn dist, zip, rồi tạo release mới qua GitHub API (token từ git credential manager, không có gh CLI).
+
+## Tốc độ + tên người nói (04/12 trưa)
+- Deepgram **Flux** (`/v2/listen`, flux-general-en) thử trên podcast + clip TTS: chữ tạm mỗi ~0.24 s (nova-3 ~1 s), nhưng
+  chốt câu trễ hơn 2-4 s, podcast 25 s không chốt lần nào (Flux chốt theo LƯỢT nói, cho voice agent), nghe sai "QA" → "Huey".
+  → Giữ nova-3.
+- Chốt câu sớm hơn (`deepgram_max_words` / `deepgram_min_words`), 90 s đầu podcast DFww (-DFwwahGgRw):
+  25/12 từ: chốt trễ p50 0.6 s / p90 12.1 s, VI đầu tiên p90 13.8 s · **16/8 (mặc định mới): p90 1.5 s, VI p90 3.8 s**
+  · 12/5: p90 2.2 s, câu vụn hơn.
+- Tên người nói: `diarize=true` trên stream nova-3; mỗi đoạn lấy người nói đa số; đổi người → chốt câu. Overlay + Lịch sử hiện
+  "Người N:" mỗi người một màu (tắt: Cài đặt › Hiển thị › Hiện tên người nói). Test podcast: Anna = Người 1, Mark = Người 2 đúng chỗ đổi.
+- "freeze up" → "frees up": lỗi của chính Deepgram (cả bản nghe nguyên file). Gemini tự sửa khi dịch ("bị khựng lại");
+  bản Gemini về muộn (sau give-up 3.5 s) giờ vẫn thay vào thay vì bị bỏ.
+- Endpoint riêng (Cài đặt › Nâng cao): tunnel 9router model "Highest" dịch hay nhưng 5.5-7.3 s/câu → dùng "Dịch lại cho hay hơn".

@@ -25,6 +25,8 @@ class DeepgramEngine(GeminiStableEngine):
         super().__init__(cfg, audio_q, emit, translator)
         self.model = cfg.get("deepgram_live_model", "nova-3")
         self._segs: list = []      # finalised pieces of the sentence being spoken
+        self._seg_spk = None       # speaker of that sentence (diarize)
+        self._cur_speaker = None   # speaker of the sentence being committed (read by _queue_line)
         self._utt_pcm: list = []   # its audio (for the second listening pass)
 
     @property
@@ -42,6 +44,8 @@ class DeepgramEngine(GeminiStableEngine):
                   ("channels", "1"), ("interim_results", "true"), ("smart_format", "true"), ("punctuate", "true"),
                   ("endpointing", str(self.cfg.get("deepgram_endpointing_ms", 300))),
                   ("utterance_end_ms", "1000"), ("vad_events", "true")]
+        if self.cfg.get("speaker_labels", True):
+            params.append(("diarize", "true"))  # each word gets a speaker number: "Người 1 / 2" on screen
         params += [("keyterm", t) for t in terms[:50]]
         return DG_WS + "?" + urlencode(params)
 
@@ -83,8 +87,13 @@ class DeepgramEngine(GeminiStableEngine):
                 alt = ((msg.get("channel") or {}).get("alternatives") or [{}])[0]
                 text = self._clean(alt.get("transcript", "")) or ""
                 if msg.get("is_final"):
+                    spk = self._speaker_of(alt.get("words") or [])
+                    if text and self._segs and spk is not None and self._seg_spk is not None and spk != self._seg_spk:
+                        self._end_sentence()  # another person speaks: their words start a new line
                     if text:
                         self._segs.append(text)
+                        if self._seg_spk is None:
+                            self._seg_spk = spk
                     shown = " ".join(self._segs)
                 else:
                     shown = " ".join(self._segs + ([text] if text else []))
@@ -104,14 +113,26 @@ class DeepgramEngine(GeminiStableEngine):
                 self._end_sentence()
 
     def _long_enough(self) -> bool:
-        """Finished pieces end a sentence and are >= 12 words, or are >= 25 words anyway."""
+        """Finished pieces end a sentence and are >= deepgram_min_words (8), or are >= deepgram_max_words (16) anyway.
+        04/12/2026, 90 s podcast: 25/12 words -> sentence committed p90 12.1 s late, first VI p90 13.8 s;
+        16/8 -> p90 1.5 s and 3.8 s (12/5 was no faster and chopped sentences more)."""
         text = " ".join(self._segs).strip()
         n = len(text.split())
-        return n >= int(self.cfg.get("deepgram_max_words", 25)) or (n >= 12 and text[-1:] in ".?!")
+        return n >= int(self.cfg.get("deepgram_max_words", 16)) or (
+            n >= int(self.cfg.get("deepgram_min_words", 8)) and text[-1:] in ".?!")
+
+    @staticmethod
+    def _speaker_of(words):
+        """Speaker of a finished piece: the one who said most of its words (None without diarize)."""
+        spk = [w["speaker"] for w in words if isinstance(w.get("speaker"), int)]
+        return max(set(spk), key=spk.count) if spk else None
 
     def _end_sentence(self):
         text = " ".join(self._segs).strip()
         self._segs = []
+        self._cur_speaker, self._seg_spk = self._seg_spk, None
+        if self._cur_speaker is not None and any(c.isalnum() for c in text):
+            self.emit("speaker", self._cur_speaker)  # the English line that follows is this person's
         pcm, self._utt_pcm = b"".join(self._utt_pcm), []
         if not any(c.isalnum() for c in text):
             return

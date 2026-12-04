@@ -21,6 +21,12 @@ THEME = {
     "en": "#a39a90", "en_live": "#8a8178", "en_old": "#6f6861",
     "vi": "#f3ede4", "vi_live": "#b9d0bd", "vi_tail": "#7f776f", "vi_old": "#9a9289",
 }
+# One colour per speaker (Deepgram diarize numbers them 0, 1, 2…): sage, clay, blue, rose.
+SPEAKER_COLORS = ["#a9c8af", "#e0a585", "#9db8e0", "#d9a0b4"]
+
+
+def speaker_label(spk: int) -> str:
+    return f"Người {spk + 1}:"
 
 
 def _load_fonts():
@@ -53,6 +59,8 @@ class Overlay:
         self.state = {"en_partial": "", "vi_partial": "", "vi_tail": ""}
         self._vi_min_id = -1           # older line ids were dropped from the screen (history cap)
         self._last_heard = 0.0         # last time English text moved (partial or final)
+        self._en_speaker = None        # speaker of the next English line (Deepgram diarize)
+        self._line_spk: dict = {}      # line id -> speaker
         self._ready_at = 0.0           # when the engine said it is listening (status "● Sẵn sàng…")
         self._hint = ""                # hint shown in the empty Vietnamese box
         self._en_break = self._vi_break = False  # a silence happened: the next line starts a paragraph
@@ -164,6 +172,8 @@ class Overlay:
                     highlightthickness=0, cursor="arrow", spacing1=spacing[0], spacing2=spacing[1], spacing3=spacing[2])
         t.tag_configure("partial", foreground=live)
         t.tag_configure("old", foreground=old)  # older sentences: dimmed
+        for i, c in enumerate(SPEAKER_COLORS):
+            t.tag_configure(f"spk{i}", foreground=c)  # "Người N:" label
         t.tag_configure("tail", foreground=THEME["vi_tail"])  # words still being heard: may still change
         t.tag_configure("hint", foreground=THEME["status"], font=(FONT, max(11, self.vi_size - 6)))  # empty-box hint
         t.configure(state="disabled")
@@ -270,7 +280,7 @@ class Overlay:
             piece = text.strip()
             if piece:
                 self._heard(now)
-                self.en_lines.append([self._en_break, piece])
+                self.en_lines.append([self._en_break, piece, self._en_speaker])
                 self._en_break = False
                 if not self._has_line_ids:
                     self.history.add_plain_en(piece)
@@ -283,9 +293,17 @@ class Overlay:
                 self.vi_lines[self._vi_auto] = [self._vi_break, piece]
                 self._vi_break = False
                 self.history.add_plain_vi(piece)
-        elif kind == "en_line":  # (line id, English text): only for the history panel
+        elif kind == "en_line":  # (line id, English text[, speaker]): history panel + speaker of that line
             self._has_line_ids = True
-            self.history.set_en(*text)
+            line_id, en_text, spk = (tuple(text) + (None,))[:3]
+            if spk is not None:
+                self._line_spk[line_id] = spk
+            self.history.set_en(line_id, en_text, self._line_spk.get(line_id))
+            if line_id in self.vi_lines and spk is not None:
+                self.dirty = True
+            return
+        elif kind == "speaker":  # the next English line is this person's
+            self._en_speaker = text
             return
         elif kind == "vi_line":
             line_id, line_text = text
@@ -329,24 +347,31 @@ class Overlay:
         at a sentence end. Tk re-wraps a whole paragraph on every change, so one endless paragraph (a talk
         or podcast with no pauses) made each update slower as the meeting went on (03/12/2026: 150
         sentences took >60 s to draw)."""
-        return "".join(self._flow_parts(items))
+        return "".join(p for p, _ in self._flow_parts(items))
 
     def _flow_parts(self, items) -> list:
-        """The pieces of _flow, each with its separator (" " or a new paragraph) in front."""
-        out, para = [], 0
-        for brk, text in items:  # brk: a silence came before this piece
+        """The pieces of _flow as (text with its separator in front, speaker label or None).
+        items: (brk, text) or (brk, text, speaker); a new speaker starts a paragraph with a label."""
+        out, labels, para, prev_spk = [], [], 0, None
+        for item in items:  # brk: a silence came before this piece
+            brk, text = item[0], item[1]
+            spk = item[2] if len(item) > 2 else None
             if not text:
                 continue
+            new_speaker = spk is not None and spk != prev_spk
+            if spk is not None:
+                prev_spk = spk
             if not out:
                 out.append(text)
                 para = len(text)
-            elif brk or (para > self.PARA_MAX and out[-1].rstrip()[-1:] in ".?!…。"):
+            elif brk or new_speaker or (para > self.PARA_MAX and out[-1].rstrip()[-1:] in ".?!…。"):
                 out.append("\n" + text)
                 para = len(text)
             else:
                 out.append(" " + text)
                 para += len(text) + 1
-        return out
+            labels.append(spk if new_speaker else None)
+        return list(zip(out, labels))
 
     # The caption box shows only the newest sentences, large; everything said is in the History panel
     # (Ctrl+H). 03/12/2026 user: the box was a wall of text, hard to read; dimming old text made
@@ -357,9 +382,13 @@ class Overlay:
         """Tokens of the running text (finished pieces, then the live words on the same line)."""
         parts = self._flow_parts(items)
         toks = []
-        for i, p in enumerate(parts):
-            tag = ""  # all bright: older text lives in the History panel (Ctrl+H), not dimmed here
-            toks += [(m.group(0), tag) for m in re.finditer(r"\s*\S+", p.lstrip() if i == 0 else p)]
+        for i, (p, spk) in enumerate(parts):
+            words = [m.group(0) for m in re.finditer(r"\s*\S+", p.lstrip() if i == 0 else p)]
+            if spk is not None and words:
+                # "Người 2:" in that person's colour at the start of their paragraph
+                toks.append((("\n" if i else "") + speaker_label(spk), f"spk{spk % len(SPEAKER_COLORS)}"))
+                words[0] = " " + words[0].lstrip()
+            toks += [(w, "") for w in words]
         live = self._tokens("", partial, tail)
         if live and toks and not live[0][0][:1].isspace():
             live[0] = (" " + live[0][0], live[0][1])  # live words continue the same line
@@ -389,7 +418,7 @@ class Overlay:
         if self.dirty:
             self._trim_history()
             self._target[self.en] = self._flow_tokens(self.en_lines[-self.MAIN_EN:], self.state["en_partial"])
-            vi_items = [v for _, v in sorted(self.vi_lines.items())][-self.MAIN_VI:]
+            vi_items = [(v[0], v[1], self._line_spk.get(i)) for i, v in sorted(self.vi_lines.items())][-self.MAIN_VI:]
             self._target[self.vi] = self._flow_tokens(vi_items, self.state["vi_partial"], self.state["vi_tail"])
             if self._hint:
                 self._target[self.vi] = [(t, "hint") for t, _ in self._tokens(self._hint)]
@@ -499,8 +528,8 @@ class Overlay:
     def _trim_history(self):
         """Keep ~20k characters on screen (enough to scroll back a long meeting). Old lines are dropped
         in one batch, so the box is redrawn from the top only rarely."""
-        if sum(len(t) for _, t in self.en_lines) > self.HISTORY_CHARS * 1.25:
-            while sum(len(t) for _, t in self.en_lines) > self.HISTORY_CHARS:
+        if sum(len(l[1]) for l in self.en_lines) > self.HISTORY_CHARS * 1.25:
+            while sum(len(l[1]) for l in self.en_lines) > self.HISTORY_CHARS:
                 self.en_lines.pop(0)
         if sum(len(v[1]) for v in self.vi_lines.values()) > self.HISTORY_CHARS * 1.25:
             for k in sorted(self.vi_lines):

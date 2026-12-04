@@ -417,7 +417,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             self._line_time[line] = time.time()
             self._line_unit[line] = unit
         self.finals.put((line, unit))
-        self.emit("en_line", (line, unit))  # history panel pairs it with vi_line of the same id
+        self.emit("en_line", (line, unit, getattr(self, "_cur_speaker", None)))  # history pairs it with vi_line; speaker for colours
         if self.fast is not None:
             self.fast_q.put((line, unit))
 

@@ -29,7 +29,7 @@ STYLES = [("fast", "Nhanh"), ("balanced", "Cân bằng"), ("steady", "Ít nhảy
 # Fields the settings page may change (anything else in config.json is left alone).
 EDITABLE = ("deepgram_api_key", "gemini_api_key", "engine", "device", "second_pass", "accurate_transcript",
             "summarize_on_exit", "offline_translation", "vocabulary", "game_vocabulary", "font_size", "opacity",
-            "caption_style", "show_english", "history_open", "transcript_dir", "theme", "topic",
+            "caption_style", "show_english", "speaker_labels", "history_open", "transcript_dir", "theme", "topic",
             # Nâng cao: Gemini models + an own OpenAI-compatible endpoint (9router behind a tunnel…)
             "translate_model", "translate_backup", "custom_enabled", "custom_base_url", "custom_api_key",
             "custom_model", "custom_use")
@@ -38,7 +38,7 @@ DEFAULTS = {"engine": "deepgram", "second_pass": True, "accurate_transcript": Tr
             "show_english": True, "transcript_dir": "transcripts", "theme": "auto", "topic": "auto",
             "translate_model": "gemini-3.5-flash-lite", "translate_backup": "gemini-3.1-flash-lite",
             "custom_enabled": False, "custom_base_url": "", "custom_api_key": "", "custom_model": "",
-            "custom_use": "refine", "history_open": False}
+            "custom_use": "refine", "history_open": False, "speaker_labels": True}
 CUSTOM_USES = [("refine", "Dịch lại cho hay hơn (chậm)"), ("translate", "Dịch chính"), ("minutes", "Chỉ viết biên bản")]
 PORTABLE_SKIP = ("device", "transcript_dir", "offline_models")  # differ per computer
 

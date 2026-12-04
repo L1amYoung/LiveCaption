@@ -46,11 +46,15 @@ class History:
         t.tag_configure("en", foreground=theme["en"], font=(font, 11), spacing3=3)
         t.tag_configure("vi", foreground=theme["vi"], font=(font_vi, 13))
         t.tag_configure("wait", foreground=theme["vi_tail"], font=(font_vi, 13))
+        from .overlay import SPEAKER_COLORS
+        for i, c in enumerate(SPEAKER_COLORS):
+            t.tag_configure(f"spk{i}", foreground=c, font=(font, 9, "bold"))
         # read-only but selectable: block typing, keep copy
         t.bind("<Key>", lambda e: None if (e.state & 0x4 and e.keysym.lower() in ("c", "a")) else "break")
         self.ids = []          # line ids that have an entry (shown once translated)
         self.en = {}           # line id -> English text (kept until its translation arrives)
         self.joined = {}       # entry id -> line ids translated together with it (merged by the engine)
+        self.spk = {}          # line id -> speaker number (Deepgram diarize)
         self._auto = 0         # ids for engines without line ids
         self.visible = False
         w.withdraw()
@@ -104,10 +108,12 @@ class History:
         """English of an entry: its line plus the lines translated together with it."""
         return " ".join(t for t in [self.en.get(line, "")] + [self.en.get(i, "") for i in self.joined.get(line, [])] if t)
 
-    def set_en(self, line, text):
+    def set_en(self, line, text, spk=None):
         """English of a line. Kept aside until the line is translated; an entry that already exists
         (a line fixed by the second listening pass) is updated in place."""
         self.en[line] = text.strip()
+        if spk is not None:
+            self.spk[line] = spk
         owner = line if line in self.ids else next((p for p, js in self.joined.items() if line in js), None)
         if owner is not None:
             self._replace(f"en{owner}", self._en_text(owner), ("en", f"en{owner}"))
@@ -128,7 +134,12 @@ class History:
             self._replace(f"vi{line}", text, ("vi", f"vi{line}"))
         else:
             self.ids.append(line)
-            t.insert("end", time.strftime("%H:%M:%S") + "\n", "time")
+            t.insert("end", time.strftime("%H:%M:%S"), "time")
+            if line in self.spk:
+                from .overlay import SPEAKER_COLORS, speaker_label
+                n = self.spk[line] % len(SPEAKER_COLORS)
+                t.insert("end", "  " + speaker_label(self.spk[line]).rstrip(":"), ("time", f"spk{n}"))
+            t.insert("end", "\n", "time")
             t.insert("end", self._en_text(line), ("en", f"en{line}"))
             t.insert("end", "\n")
             t.insert("end", text, ("vi", f"vi{line}"))
@@ -150,3 +161,4 @@ class History:
         self.ids.clear()
         self.en.clear()
         self.joined.clear()
+        self.spk.clear()

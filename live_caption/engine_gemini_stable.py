@@ -20,14 +20,16 @@ import time
 
 from .audio import AutoGain, rms
 from .engine_gemini import SILENCE_100MS, GeminiLiveEngine
+from .languages import get as get_lang, joiner, tokens, units, vocab_params
 from .translate import GeminiTranslator
 
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
-_ENDS_SENTENCE = re.compile(r"[.!?][\"')\]]*\s*$")
-_SENTENCE_STOP = re.compile(r"[.!?][\"')\]]*(?=\s)")
+# CJK full stops end a sentence without a following space (languages.py)
+_ENDS_SENTENCE = re.compile(r"[.!?。！？][\"')\]」』]*\s*$")
+_SENTENCE_STOP = re.compile(r"[.!?][\"')\]]*(?=\s)|[。！？][」』]*")
 _CJK = re.compile(r"[　-ヿ㐀-鿿가-힯＀-￯]+")
 
 
@@ -35,11 +37,11 @@ def _split_by_lines(lines: list, heard: str) -> list:
     """`heard` transcribes the audio of all `lines` together. Cut it back into one piece per line,
     by aligning words, so every line of the window can be corrected (not only the last one)."""
     import difflib
-    raw = heard.split()
+    raw = tokens(heard)  # words; single characters for Chinese/Japanese (no spaces there)
     b = [_tok(w) for w in raw]
     a, bounds = [], []
     for line in lines:
-        a += [_tok(w) for w in line.split()]
+        a += [_tok(w) for w in tokens(line)]
         bounds.append(len(a))
     ops = difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
 
@@ -69,7 +71,7 @@ def _split_by_lines(lines: list, heard: str) -> list:
     out, start = [], 0
     for n, end in enumerate(bounds):
         stop = last_match if n == len(bounds) - 1 else to_b(end)
-        out.append(" ".join(raw[to_b(start):max(to_b(start), stop)]).strip())
+        out.append("".join(raw[to_b(start):max(to_b(start), stop)]).strip())
         start = end
     return out
 
@@ -106,7 +108,7 @@ def _tok(word: str) -> str:
 def _words(text: str) -> list:
     """Lower-case words without punctuation, for comparing transcripts."""
     out = []
-    for w in text.lower().split():
+    for w in tokens(text.lower()):  # Chinese/Japanese: one character per "word"
         w = "".join(c for c in w if c.isalnum() or c == "'")
         if w:
             out.append(w)
@@ -132,6 +134,10 @@ class GeminiStableEngine(GeminiLiveEngine):
                 rpm=int(cfg.get("gemini_rpm", 14)), fallback=fast, custom=custom)
         if isinstance(self.translator, GeminiTranslator):
             self.translator.profile = cfg.get("profile", "meeting")  # "game": dialogue style, 6 lines of context
+        # Source language of this session (languages.py). "auto" starts as English until detected.
+        src = cfg.get("source_lang", "en")
+        self.lang = "en" if src == "auto" else get_lang(src).code
+        cfg["_lang"] = self.lang  # read by the accurate transcript at the end
         self._next_line = 0
         self._line_gen: dict = {}  # line -> number of the latest translation request (see _translate_worker)
         self._line_q: dict = {}    # line -> quality of the translation on screen
@@ -227,7 +233,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             vad.update(self.cfg.get("gemini_vad", {}))
         # Without a language the model guesses per turn: on a sung English song it wrote Chinese
         # ("再不穿终夜的", seen 02/12/2026). Pin the source language ([] = let it guess).
-        langs = self.cfg.get("gemini_language_codes", ["en-US"])
+        langs = self.cfg.get("gemini_language_codes", [get_lang(self.lang).gemini])
         transcription = {"languageCodes": langs} if langs else {}
         return {"setup": {"model": f"models/{self.model}", "inputAudioTranscription": transcription,
                           "realtimeInputConfig": {"automaticActivityDetection": vad}}}
@@ -373,8 +379,8 @@ class GeminiStableEngine(GeminiLiveEngine):
     def _clean(self, text):
         """Second guard for an English source: drop Chinese/Japanese/Korean characters the model
         sometimes writes for sung or unclear English, and junk like "_ _ _ _"."""
-        if text is None or not str(self.cfg.get("source_language", "en")).startswith("en"):
-            return text
+        if text is None or self.lang != "en":
+            return text  # Chinese / Japanese source: CJK characters are the speech itself
         text = _CJK.sub("", text)
         letters = sum(c.isalpha() for c in text)
         if letters < 0.3 * max(1, len(text.replace(" ", ""))):
@@ -401,18 +407,18 @@ class GeminiStableEngine(GeminiLiveEngine):
         """What to translate now. Turns are cut every 7-12 s, often mid-sentence ("He booked a
         one-way"), and a cut-off fragment translates badly. So an unfinished tail is kept and
         sent with the next line; returns None when the whole text is still unfinished."""
-        unit = (self._carry + " " + text).strip() if self._carry else text
+        unit = (self._carry + joiner(self._carry, text) + text).strip() if self._carry else text
         self._carry = ""
         if _ENDS_SENTENCE.search(unit):
             return unit
         ends = list(_SENTENCE_STOP.finditer(unit))
         if ends:
             head, tail = unit[:ends[-1].end()].strip(), unit[ends[-1].end():].strip()
-            if len(tail.split()) <= 8:
+            if units(tail) <= 8:
                 self._carry, self._carry_since = tail, time.time()
                 return head
             return unit
-        if len(unit.split()) >= 10:
+        if units(unit) >= 10:
             return unit
         self._carry, self._carry_since = unit, time.time()
         return None
@@ -426,7 +432,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             self._line_unit[line] = unit
         self.finals.put((line, unit))
         self.emit("en_line", (line, unit, getattr(self, "_cur_speaker", None)))  # history pairs it with vi_line; speaker for colours
-        if self.fast is not None:
+        if self.fast is not None and self.lang == "en":  # Argos is English -> Vietnamese only
             self.fast_q.put((line, unit))
 
     def _second_pass(self):
@@ -511,13 +517,16 @@ class GeminiStableEngine(GeminiLiveEngine):
         """Deepgram pre-recorded API. Names and Singlish words go in as `keyterm` hints."""
         import requests
         terms = [t.strip() for t in vocab.split(",") if t.strip()]
-        if self.cfg.get("profile", "meeting") == "meeting":
+        lang = get_lang(self.lang)
+        if model == "nova-3":
+            model = lang.dg_file_model  # e.g. Japanese: nova-2 hears a whole stretch better (languages.py)
+        if self.lang == "en" and self.cfg.get("profile", "meeting") == "meeting":
             from .translate import DEFAULT_TOPIC, topic_keyterms
             terms += topic_keyterms(self._topic_now if self.cfg.get("topic") == "auto"
                                     else self.cfg.get("topic", DEFAULT_TOPIC))
             terms += ["lah", "jialat", "can or not"]
-        params = [("model", model), ("language", "en"), ("smart_format", "true"), ("punctuate", "true")]
-        params += [("keyterm", t) for t in terms[:50]]
+        params = [("model", model), ("language", lang.deepgram), ("smart_format", "true"), ("punctuate", "true")]
+        params += vocab_params(model, terms)
         try:
             r = requests.post("https://api.deepgram.com/v1/listen", params=params, timeout=15,
                               headers={"Authorization": f"Token {self.cfg['deepgram_api_key']}",
@@ -537,10 +546,14 @@ class GeminiStableEngine(GeminiLiveEngine):
         with wavemod.open(buf, "wb") as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(pcm)
         vocab = self.cfg.get("vocabulary", "")
-        prompt = ("Transcribe this English speech exactly, word for word, with punctuation. "
+        lang = get_lang(self.lang)
+        prompt = (f"Transcribe this {lang.prompt_source} speech exactly, word for word, with punctuation"
+                  + (", in Chinese characters. " if lang.code.startswith("zh") else
+                     ", in normal Japanese writing (kanji and kana). " if lang.code == "ja" else ". ")
                   + ("Speakers may be from Singapore and use Singlish words, written this way: lah, leh, lor, meh, "
                      "wah (not 'what'), can or not, jialat, shiok, sian, paiseh, alamak, kiasu. "
-                     if self.cfg.get("profile", "meeting") == "meeting" else "It is dialogue from a video game. ")
+                     if self.cfg.get("profile", "meeting") == "meeting" and self.lang == "en"
+                     else "It is dialogue from a video game. " if self.cfg.get("profile") == "game" else "")
                   + (f"Names and terms that may occur: {vocab}. " if vocab else "")
                   + ("Previous lines, for context only (do not repeat them): " + " | ".join(context) + ". " if context else "")
                   + "Output only the transcript of this audio. If there is no speech, output nothing.")
@@ -550,8 +563,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                 "generationConfig": {"temperature": 0}}
         # gemini-flash-lite-latest first: it has its own free-tier quota, so the second pass does not
         # compete with the translations (sharing 3.1-flash-lite, 24 of 33 turns hit the 15/min limit).
-        models = self.cfg.get("second_pass_models",
-                              ["deepgram:nova-3", "gemini-3.1-flash-lite", "gemini-flash-lite-latest"])
+        models = self.cfg.get("second_pass_models") or list(get_lang(self.lang).relisten)  # languages.py
         for model in models:
             if model.startswith("deepgram:"):
                 # Deepgram nova-3 (pre-recorded): whole-clip tests 99.2-99.4% on the scripted meetings,
@@ -714,6 +726,8 @@ class GeminiStableEngine(GeminiLiveEngine):
                 prof = self.cfg.get("profile", "meeting")
                 self.translator.profile = prof
                 self.translator.glossary = self.cfg.get("_vocab", {}).get(prof) or self.cfg.get("vocabulary", "")
+            if isinstance(self.translator, GeminiTranslator):
+                self.translator.source = self.lang  # languages.py: prompt + name rules of the source
             topic = self._current_topic(text)
             if isinstance(self.translator, GeminiTranslator):
                 self.translator.topic = topic
@@ -747,6 +761,15 @@ class GeminiStableEngine(GeminiLiveEngine):
                 # (only the words that differ change on screen).
                 if put(1, vi_late):
                     self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {model} (trễ)")
+            if self.cfg.get("live_partials", True) and isinstance(self.translator, GeminiTranslator):
+                # Google draft of the whole finished sentence at once (~0.3 s): its last words were
+                # never in a live draft, and Gemini/Highest take 1.5-3 s. Rank 0, so it never
+                # replaces their answer (04/12/2026: VI p90 2.3-2.6 s without this).
+                def quick_line(t=text, ctx=list(self.history[-3:]), put=put):
+                    v = self._draft(t, ctx)
+                    if v:
+                        put(0, v)
+                threading.Thread(target=quick_line, daemon=True).start()
             try:
                 if isinstance(self.translator, GeminiTranslator):
                     vi = self.translator.translate(text, context=self.history, late=late)
@@ -785,15 +808,34 @@ class GeminiStableEngine(GeminiLiveEngine):
             self.emit("status", f"Chủ đề tự nhận: {TOPIC_CHOICES[new]}")
         return self._topic_now
 
-    PARTIAL_EVERY_S = 1.2  # draft translation of the words being spoken, at most this often
+    PARTIAL_EVERY_S = 0.5  # draft translation of the words being spoken, at most this often
+
+    def _draft(self, text, context):
+        """Draft translation of an unfinished sentence. Google (default): ~0.3 s, free, no quota, so the
+        Vietnamese can follow the speech within ~1 s (04/12/2026, Chinese/Japanese tests: Gemini drafts
+        needed spare free-tier quota and the first Vietnamese came 7-8 s after the speech).
+        cfg draft_translator = "gemini": Gemini Flash-Lite instead (better, spare quota only)."""
+        if self.cfg.get("draft_translator", "google") == "gemini" and isinstance(self.translator, GeminiTranslator):
+            return self.translator.quick(text, context)
+        if getattr(self, "_google", None) is None:
+            from .translate import GoogleTranslator
+            self._google = GoogleTranslator(target=self.cfg.get("target_language", "vi"))
+        try:
+            return self._google.translate(text)
+        except Exception:
+            # Google resting after 429: Gemini Flash-Lite drafts (uses spare quota only) meanwhile
+            if isinstance(self.translator, GeminiTranslator):
+                return self.translator.quick(text, context)
+            return None
 
     def _gemini_partials(self):
-        """Translate the sentence that is still being spoken, about every 1.2 s, with Gemini Flash-Lite
-        (only spare quota), so Vietnamese appears while people talk instead of after the sentence ends
-        (04/12/2026: apps such as Tolkora feel faster because of this). The draft shows as the live line;
-        the finished translation of the sentence replaces it (only the words that differ change)."""
+        """Translate the sentence that is still being spoken as soon as it changes (at most every 0.5 s),
+        so Vietnamese appears while people talk instead of after the sentence ends (04/12/2026: apps such
+        as Tolkora feel faster because of this). The draft shows as the live line; the finished
+        translation of the sentence (Gemini / own endpoint) replaces it, only the words that differ change."""
         from concurrent.futures import ThreadPoolExecutor
         pool = ThreadPoolExecutor(max_workers=2)
+        self._google = None
         seq = 0
         state = {"shown": 0}
         cur_line, last_src, last_t = -1, "", 0.0
@@ -807,13 +849,13 @@ class GeminiStableEngine(GeminiLiveEngine):
                 # a sentence was just committed: what is still in `interim` belongs to it until new words come
                 cur_line, last_src = line_now, interim
                 continue
-            if interim == last_src or len(interim.split()) < 4 or time.time() - last_t < self.PARTIAL_EVERY_S:
+            if interim == last_src or units(interim) < 3 or time.time() - last_t < self.PARTIAL_EVERY_S:
                 continue
             last_src, last_t = interim, time.time()
             seq += 1
 
             def run(text=interim, n=seq, line=cur_line, context=list(self.history[-3:])):
-                vi = self.translator.quick(text, context)
+                vi = self._draft(text, context)
                 # still the same unfinished sentence, and newer than the draft on screen?
                 if vi and n > state["shown"] and self._next_line == line:
                     state["shown"] = n
@@ -846,6 +888,8 @@ class GeminiStableEngine(GeminiLiveEngine):
             # still lets the "speaker paused" rule fire.
             self._interim_evt.wait(0.1)
             self._interim_evt.clear()
+            if self.lang != "en":
+                continue  # Argos drafts are English -> Vietnamese only (Gemini drafts cover other languages)
             with self._lock:
                 utt, interim = self._utt, self._interim
             # Style can change while running (Ctrl+M in the caption window).

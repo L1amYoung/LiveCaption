@@ -368,3 +368,30 @@ Giữ Gemini, chấp nhận độ trễ hiện tại:
   + tự giữ thống nhất tên riêng trong buổi; chỉ gửi những thuật ngữ có trong câu.
 - 04/12 chiều: **bỏ tên người nói** theo yêu cầu (video 2 người nói chen nhau lhFU5H5KPFE: diarize trực tiếp sai nhiều, tạo cả "người ma"). Tắt mặc định + bỏ khỏi Cài đặt; code vẫn còn (`speaker_labels: true` trong config để bật lại). Bản ghi chính xác cuối buổi vẫn có "Speaker N" (Deepgram nghe nguyên file).
 - 04/12 chiều: **Highest dịch chính** (custom_use=translate): không hedge Gemini; câu chốt hiện tạm Google/offline sau give-up, Highest (6-36 s hôm nay) thay vào qua late(). Refine-mode: Highest là phương án cuối khi mọi Gemini hết quota (trước đó rơi về offline). Lọc ghi chú thừa của Highest ("Skipped:/Risk:" sau đoạn đầu). Tắt `_maybe_translate_partial` cũ khi `_gemini_partials` chạy (nó gọi translate() đầy đủ, chặn worker). Câu đã gộp mà bị sửa → dịch lại cả nhóm (trước: hiện 2 lần).
+
+## Tiếng Trung + tiếng Nhật (04/12 chiều)
+Mục tiêu người dùng: dịch được Trung/Nhật, chính xác >= 96%, phản hồi ~1.2 s, code dễ bảo trì.
+
+Kiến trúc: mọi thứ khác nhau giữa các ngôn ngữ nằm trong `live_caption/languages.py` (mã cho Deepgram/Gemini/Google,
+model live + model nghe-lại, prompt dịch, cách đếm độ dài câu cho chữ không có dấu cách). Thêm ngôn ngữ = 1 dòng `Lang(...)`.
+`langdetect.py`: "Tự động" — bắt đầu tiếng Anh, sau 3 s tiếng nói thử en/zh/ja song song (Deepgram file), điểm =
+độ tin cậy x phần audio có chữ (chỉ độ tin cậy thì model tiếng Anh "tự tin" 0.84-0.99 cả với tiếng Nhật). Lần đầu đổi ngay,
+sau đó cần 2 lần liên tiếp đồng ý mới đổi (tránh lật qua lại).
+
+Đo bằng `tests/cjk_live.py <clip>` (chạy engine thật theo thời gian thực, so với phụ đề người làm; tiếng Nhật so theo cách đọc kana):
+
+| clip | lúc hiện | sau nghe lại | tiếng Việt p50 / p90 |
+|---|---|---|---|
+| zh-yixi | 91.6% | 97.2% | 0.69 / 2.3 s |
+| zh-talk | 91.6% | 95.7% | 0.53 / 1.39 s |
+| zh-tw | 94.0% | 96.8% | 0.9 / 2.6 s |
+| ja-tokyo | 96.5% | 96.5% | 0.76 / 1.75 s |
+| ja-himi | 96.7% | 97.5% | 0.91 s |
+
+- Chữ gốc hiện sau ~0.4 s (p90 0.7-1.1 s). Tiếng Việt: bản nháp Google khi đang nói + ngay khi chốt câu, Gemini/Highest thay sau.
+- zh-talk 95.7%: ~1/3 chỗ "sai" là từ đệm (那, 呢, 的话, 就是) người nói có nói nhưng phụ đề bỏ; còn lại là đồng âm thuật ngữ (单芽->丹) — điền ô Từ vựng sẽ đỡ.
+- Đã thử và bỏ: engine Gemini live cho tiếng Trung (84.9-90.5%, sót câu); nova-2 live cho tiếng Nhật (93%, kém nova-3 live; nhưng nghe cả đoạn thì nova-2 tốt hơn -> dùng cho nghe lại + transcript cuối).
+- Nghe lại tiếng Trung: Gemini 3.5 Flash trước (97.2%), Deepgram dự phòng (95.4%). Tốn quota Gemini: nên bật billing.
+- nova-2 không nhận `keyterm` (lỗi 400, app kết nối lại mãi) -> `vocab_params()` dùng `keywords`.
+- Google miễn phí trả 429 khi gọi dồn -> nghỉ 30 s, nháp chuyển sang Gemini.
+- Tự động: mất ~6-10 s đầu (đang nghe tiếng Anh) -> chọn hẳn ngôn ngữ nếu biết trước.

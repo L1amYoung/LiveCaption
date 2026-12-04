@@ -1,0 +1,101 @@
+"""Source languages: everything that differs between English, Chinese and Japanese lives here.
+
+The rest of the app asks this module instead of testing for a language itself:
+- codes for each service (Deepgram, Gemini transcribe, Google Translate),
+- how long a sentence is (`units`): words for English, characters / 2 for Chinese and Japanese, which
+  have no spaces (so "16 units" is a similar amount of speech in every language),
+- where a sentence ends (`ends_sentence`), how to split text into display tokens (`tokens`),
+- what to tell the translator (`prompt_source`, `prompt_rules`).
+
+Add a language: one `Lang(...)` entry in LANGS (and its keyterms/topic hints if wanted).
+"""
+import re
+from dataclasses import dataclass
+
+AUTO = "auto"
+
+
+@dataclass(frozen=True)
+class Lang:
+    code: str           # app setting value
+    name_vi: str        # shown in the app
+    deepgram: str       # Deepgram nova-3 `language`
+    gemini: str         # Gemini transcribe `languageCodes`
+    google: str         # Google Translate `sl`
+    cjk: bool           # written without spaces between words
+    prompt_source: str  # "English", "Chinese (Simplified)"… for the translation prompt
+    prompt_rules: str   # extra translation rules for this language
+    # Deepgram models, measured on human-subtitled talks (tests/cjk_eval.py, cjk_live.py, 04/12/2026):
+    # live stream: Japanese nova-3 96.5% vs nova-2 93% (kana) -> nova-3 for everything live;
+    # whole audio (second pass, accurate transcript): Japanese nova-2 97.9-98.7% vs nova-3 96.5-96.8%,
+    # Chinese nova-3 93-97% vs nova-2 86-95%.
+    dg_model: str = "nova-3"
+    dg_file_model: str = "nova-3"
+    # Second listening pass (re-hears the last ~45 s and corrects the lines), first that answers wins.
+    # Chinese live, 04/12/2026: Deepgram 91.2 -> 95.4% after the pass; Gemini 3.5 Flash 91.6 -> 97.2%.
+    relisten: tuple = ("deepgram:nova-3", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
+
+
+LANGS = {
+    "en": Lang("en", "Tiếng Anh", "en", "en-US", "en", False, "English", ""),
+    "zh": Lang("zh", "Tiếng Trung", "zh-CN", "cmn-Hans-CN", "zh-CN", True, "Chinese (Mandarin, Simplified)",
+               "Write Chinese names of people and places in Sino-Vietnamese (Hán Việt), e.g. 岐山 = Kỳ Sơn, "
+               "王小明 = Vương Tiểu Minh, and keep the same reading for a name every time it occurs. "
+               "Translate Chinese idioms (成语) by meaning.", relisten=("gemini-3.5-flash", "deepgram:nova-3", "gemini-3.1-flash-lite")),
+    "ja": Lang("ja", "Tiếng Nhật", "ja", "ja-JP", "ja", True, "Japanese",
+               "Keep Japanese names in romaji with their honorific when one is used (Tanaka-san, Sato-sensei); "
+               "choose Vietnamese pronouns from the speakers' politeness level (keigo = polite).", dg_file_model="nova-2"),
+    "zh-TW": Lang("zh-TW", "Trung phồn thể", "zh-TW", "cmn-Hant-TW", "zh-TW", True,
+                  "Chinese (Mandarin, Traditional)",
+                  "Write Chinese names of people and places in Sino-Vietnamese (Hán Việt) and keep the same "
+                  "reading for a name every time it occurs. Translate idioms by meaning.", relisten=("gemini-3.5-flash", "deepgram:nova-3", "gemini-3.1-flash-lite")),
+}
+# choices shown in the app, in order
+CHOICES = [(AUTO, "Tự động")] + [(k, v.name_vi) for k, v in LANGS.items()]
+
+_CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯ｦ-ﾟ]")
+_TOKEN = re.compile(r"\s*[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯ｦ-ﾟ"
+                    r"　-〿！-･]|\s*[^\s぀-ヿ㐀-䶿一-鿿豈-﫿"
+                    r"가-힯ｦ-ﾟ　-〿！-･]+")
+SENTENCE_END = ".?!。？！…"
+
+
+def get(code) -> Lang:
+    return LANGS.get(code) or LANGS["en"]
+
+
+def vocab_params(model: str, terms) -> list:
+    """Deepgram query params for name/term hints: nova-3 takes `keyterm`; older models (nova-2, used for
+    Japanese) reject it with 400 and take `keywords` instead (04/12/2026: the live connection kept failing)."""
+    terms = [t for t in terms if t][:50]
+    if model.startswith("nova-3") or model.startswith("flux"):
+        return [("keyterm", t) for t in terms]
+    return [("keywords", f"{t}:2") for t in terms]
+
+
+def has_cjk(text: str) -> bool:
+    return bool(_CJK.search(text or ""))
+
+
+def units(text: str) -> int:
+    """Length of `text` in English-word-sized units: words, plus CJK characters / 2."""
+    cjk = len(_CJK.findall(text or ""))
+    rest = _CJK.sub(" ", text or "")
+    return len(rest.split()) + (cjk + 1) // 2
+
+
+def ends_sentence(text: str) -> bool:
+    return (text or "").rstrip()[-1:] in SENTENCE_END
+
+
+def tokens(text: str) -> list:
+    """Display tokens with their leading space: words for Latin text, single characters for CJK, so
+    typing in and "replace only what changed" work the same way for Chinese and Japanese."""
+    return [m.group(0) for m in _TOKEN.finditer(text or "")]
+
+
+def joiner(prev: str, nxt: str) -> str:
+    """Separator between two finished pieces: a space between Latin words, nothing between CJK text."""
+    if prev and nxt and (has_cjk(prev[-1]) or prev[-1] in "。？！，、") and has_cjk(nxt[0]):
+        return ""
+    return " "

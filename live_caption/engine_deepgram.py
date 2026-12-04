@@ -6,14 +6,18 @@ compared on the same tests. Deepgram sends word-level interim results and closes
 a pause (`speech_final`, or `UtteranceEnd` as a backup).
 """
 import asyncio
+import threading
+from collections import deque
 import json
 import time
 from urllib.parse import urlencode
 
 import websockets
 
-from .audio import AutoGain
+from .audio import AutoGain, rms
 from .engine_gemini import SILENCE_100MS
+from .languages import ends_sentence, joiner, units, vocab_params
+from .languages import get as get_lang
 from .engine_gemini_stable import GeminiStableEngine
 
 DG_WS = "wss://api.deepgram.com/v1/listen"
@@ -25,6 +29,12 @@ class DeepgramEngine(GeminiStableEngine):
         super().__init__(cfg, audio_q, emit, translator)
         self.model = cfg.get("deepgram_live_model", "nova-3")
         self._segs: list = []      # finalised pieces of the sentence being spoken
+        # Ngôn ngữ người nói › Tự động: start in English, detect in the background (langdetect.py)
+        self._auto = cfg.get("source_lang", "en") == "auto"
+        self._det_vote, self._det_switched = None, False  # language detection hysteresis
+        self._det_buf = deque(maxlen=self.DETECT_CHUNKS * 2)
+        self._det_busy, self._det_next, self._det_checks = False, 0.0, 0
+        self._pending_lang = None
         self._seg_spk = None       # speaker of that sentence (diarize)
         self._cur_speaker = None   # speaker of the sentence being committed (read by _queue_line)
         self._last_spk = None      # Deepgram speaker number of the last committed sentence
@@ -38,29 +48,77 @@ class DeepgramEngine(GeminiStableEngine):
 
     def _url(self) -> str:
         terms = [t.strip() for t in self.cfg.get("vocabulary", "").split(",") if t.strip()]
-        if self.cfg.get("profile", "meeting") == "meeting":
+        if self.cfg.get("profile", "meeting") == "meeting" and self.lang == "en":  # English topic words + Singlish
             from .translate import DEFAULT_TOPIC, topic_keyterms
             terms += [t for t in topic_keyterms(self.cfg.get("topic", DEFAULT_TOPIC))
                       if t.lower() not in {x.lower() for x in terms}]
             terms += ["lah", "jialat"]
-        params = [("model", self.model), ("language", "en"), ("encoding", "linear16"), ("sample_rate", "16000"),
+        lang = get_lang(self.lang)
+        self.model = self.cfg.get("deepgram_live_model") or lang.dg_model  # per language (languages.py)
+        params = [("model", self.model), ("language", lang.deepgram), ("encoding", "linear16"), ("sample_rate", "16000"),
                   ("channels", "1"), ("interim_results", "true"), ("smart_format", "true"), ("punctuate", "true"),
                   ("endpointing", str(self.cfg.get("deepgram_endpointing_ms", 300))),
                   ("utterance_end_ms", "1000"), ("vad_events", "true")]
         if self.cfg.get("speaker_labels", False):  # off and hidden since 04/12/2026: too often wrong live
             params.append(("diarize", "true"))  # each word gets a speaker number: "Người 1 / 2" on screen
-        params += [("keyterm", t) for t in terms[:50]]
+        params += vocab_params(self.model, terms)
         return DG_WS + "?" + urlencode(params)
 
     async def _session(self):
         headers = {"Authorization": f"Token {self.cfg['deepgram_api_key']}"}
         async with websockets.connect(self._url(), additional_headers=headers, max_size=None, open_timeout=15) as ws:
-            self.emit("status", "● Sẵn sàng · đang nghe (Deepgram)")
+            name = get_lang(self.lang).name_vi + (" (tự nhận)" if self._auto else "")
+            self.emit("status", f"● Sẵn sàng · đang nghe {name} (Deepgram)")
             sender = asyncio.create_task(self._dg_send(ws))
             try:
                 await self._dg_receive(ws)
             finally:
                 sender.cancel()
+        if self._pending_lang:
+            # language detected (langdetect.py): finish the open sentence, then the caller reconnects
+            # at once and _url() uses the new language
+            if self._segs:
+                self._end_sentence()
+            self.lang, self._pending_lang = self._pending_lang, None
+            self.cfg["_lang"] = self.lang
+            self._det_buf.clear()
+            # lines heard in the wrong language must not be in the second pass's window: aligned
+            # against the new language they made it worse (ja-tokyo auto: 93.1 -> 91.8%)
+            self._recent_turns.clear()
+
+    # ------------------------------------------------------------------ language detection (Tự động)
+    DETECT_CHUNKS = 30   # 3 s of speech (100 ms chunks) per check: earlier switch, less text lost
+    VOICE_RMS = 0.008    # a chunk louder than this counts as speech
+
+    def _feed_detector(self, chunk):
+        if rms(chunk) > self.VOICE_RMS:
+            self._det_buf.append(chunk.tobytes())
+        if self._det_busy or len(self._det_buf) < self.DETECT_CHUNKS or time.time() < self._det_next:
+            return
+        self._det_busy = True
+        pcm = b"".join(list(self._det_buf)[-self.DETECT_CHUNKS:])
+
+        def run():
+            from .langdetect import detect
+            try:
+                code, _conf = detect(self.cfg["deepgram_api_key"], pcm, self.lang)
+                if code == self.lang:
+                    self._det_vote, self._det_switched = None, True  # first check confirmed the language
+                elif not self._det_switched or self._det_vote == code:
+                    # the first guess decides at once (start-up language is only a default); after that
+                    # two checks in a row must agree, so one odd window (music, a name) does not flip the
+                    # language back (04/12/2026: ja-tokyo went ja -> en -> ja in 25 s)
+                    self._pending_lang, self._det_vote, self._det_switched = code, None, True
+                else:
+                    self._det_vote = code
+            except Exception as e:
+                print("language detection:", repr(e))
+            finally:
+                self._det_checks += 1
+                # often at the start (the first guess decides the session), then every 30 s
+                self._det_next = time.time() + (10 if self._det_checks < 3 else 30)
+                self._det_busy = False
+        threading.Thread(target=run, daemon=True).start()
 
     async def _dg_send(self, ws):
         agc = AutoGain() if self.cfg.get("auto_gain", True) else (lambda x: x)
@@ -69,6 +127,10 @@ class DeepgramEngine(GeminiStableEngine):
             pcm = await asyncio.to_thread(self._get_audio)
             # Loopback sends nothing during silence; Deepgram needs to hear it to close sentences.
             chunk = agc(pcm) if pcm is not None else SILENCE_100MS
+            if self._auto and pcm is not None:
+                self._feed_detector(chunk)
+                if self._pending_lang:
+                    break  # another language: close this stream, _session reopens it in that language
             data = chunk.tobytes()
             self._utt_pcm.append(data)
             if self._rec is not None:
@@ -102,9 +164,9 @@ class DeepgramEngine(GeminiStableEngine):
                         self._segs.append(piece)
                         if self._seg_spk is None:
                             self._seg_spk = spk
-                    shown = " ".join(self._segs)
+                    shown = self._joined(self._segs)
                 else:
-                    shown = " ".join(self._segs + ([text] if text else []))
+                    shown = self._joined(self._segs + ([text] if text else []))
                 if shown:
                     with self._lock:
                         self._interim = self._interim_a = shown
@@ -124,10 +186,10 @@ class DeepgramEngine(GeminiStableEngine):
         """Finished pieces end a sentence and are >= deepgram_min_words (8), or are >= deepgram_max_words (16) anyway.
         04/12/2026, 90 s podcast: 25/12 words -> sentence committed p90 12.1 s late, first VI p90 13.8 s;
         16/8 -> p90 1.5 s and 3.8 s (12/5 was no faster and chopped sentences more)."""
-        text = " ".join(self._segs).strip()
-        n = len(text.split())
+        text = self._joined(self._segs).strip()
+        n = units(text)  # words; Chinese/Japanese characters count half (languages.py)
         return n >= int(self.cfg.get("deepgram_max_words", 16)) or (
-            n >= int(self.cfg.get("deepgram_min_words", 8)) and text[-1:] in ".?!")
+            n >= int(self.cfg.get("deepgram_min_words", 8)) and ends_sentence(text))
 
     BACKCHANNEL_WORDS = 2  # "Yeah.", "Mhmm", "Uh-huh" of the other person stay in the current line
     ESTABLISH_WORDS = 15   # words a diarize speaker number must say before it gets its own label
@@ -178,8 +240,16 @@ class DeepgramEngine(GeminiStableEngine):
         spk = [w["speaker"] for w in words if isinstance(w.get("speaker"), int)]
         return max(set(spk), key=spk.count) if spk else None
 
+    @staticmethod
+    def _joined(parts) -> str:
+        """Finished pieces as one text: spaces between words, none between Chinese/Japanese characters."""
+        out = ""
+        for p in parts:
+            out += (joiner(out, p) if out else "") + p
+        return out
+
     def _end_sentence(self):
-        text = " ".join(self._segs).strip()
+        text = self._joined(self._segs).strip()
         self._segs = []
         raw, self._seg_spk = self._seg_spk, None
         if raw is not None:
@@ -192,7 +262,7 @@ class DeepgramEngine(GeminiStableEngine):
         if not any(c.isalnum() for c in text):
             return
         self._commit(text)
-        if self.second_pass:
+        if self.second_pass:  # re-listen for accuracy; works per character for Chinese/Japanese
             self._a_turn += 1
             self._second_audio[self._a_turn] = pcm
             self._second_q.put((self._a_turn, text, list(self.history[-2:])))

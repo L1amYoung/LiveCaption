@@ -19,17 +19,19 @@ HEDGE_S = 1.5     # ask the second model if the first one is silent this long
 GIVE_UP_S = 3.5   # then use Google so the captions keep flowing
 
 MEETING_PROMPT = (
-    "You translate live meeting speech from English to Vietnamese. "
-    "Speakers are often from Singapore: expect Singlish particles (lah, leh, lor, can or not), "
-    "and the text comes from speech recognition, so fix obvious mis-hearings using context. "
+    "You translate live meeting speech from {source} to Vietnamese. "
+    "The text comes from speech recognition, so fix obvious mis-hearings using context. "
     "Keep person names, company names, product names and numbers as they are. "
-    "{topic} "
+    "{topic} {rules}"
     "Translate only what is said in the NEW text: never add facts, names or terms that are not in it. "
     "The NEW text may be a sentence cut in the middle: translate the fragment as it is, do not complete it. "
-    "Singlish: shiok = đã/sướng, jialat = căng/tệ, sian = chán, paiseh = ngại, steady = ổn/giỏi, "
-    "can or not = được không, lah/leh/lor/meh = particles (translate the tone, not the word). "
     "Output only the Vietnamese translation of the NEW text, nothing else."
 )
+# English meetings are mostly with Singapore partners (languages.py holds the rules of other languages)
+SINGLISH_RULES = (
+    "Speakers are often from Singapore: expect Singlish particles. Singlish: shiok = đã/sướng, jialat = căng/tệ, "
+    "sian = chán, paiseh = ngại, steady = ổn/giỏi, can or not = được không, lah/leh/lor/meh = particles "
+    "(translate the tone, not the word). ")
 
 # Meeting templates ("chủ đề"): the topic decides which words stay English, which Vietnamese terms
 # to use, and which words Deepgram listens for. Add a topic here and it appears in the start window.
@@ -105,8 +107,19 @@ def resolve_topic(topic: str) -> str:
     return topic if topic in TOPICS else DEFAULT_TOPIC
 
 
-def meeting_prompt(topic: str) -> str:
-    return MEETING_PROMPT.replace("{topic}", TOPICS[resolve_topic(topic)]["prompt"])
+def meeting_prompt(topic: str, source: str = "en") -> str:
+    from .languages import get
+    lang = get(source)
+    rules = SINGLISH_RULES if lang.code == "en" else lang.prompt_rules + " "
+    return (MEETING_PROMPT.replace("{source}", lang.prompt_source)
+            .replace("{topic}", TOPICS[resolve_topic(topic)]["prompt"]).replace("{rules}", rules))
+
+
+def game_prompt(source: str = "en") -> str:
+    from .languages import get
+    lang = get(source)
+    rules = "" if lang.code == "en" else " " + lang.prompt_rules
+    return GAME_PROMPT.replace("{source}", lang.prompt_source).replace("{rules}", rules)
 
 
 def topic_keep_terms(topic: str) -> list:
@@ -122,8 +135,8 @@ def topic_keyterms(topic: str) -> list:
 
 
 GAME_PROMPT = (
-    "You translate live English dialogue from a video game (cutscenes, characters talking, combat callouts) "
-    "into Vietnamese subtitles, like a good Vietnamese fan-subtitle team. "
+    "You translate live {source} dialogue from a video game (cutscenes, characters talking, combat callouts) "
+    "into Vietnamese subtitles, like a good Vietnamese fan-subtitle team.{rules} "
     "The text comes from speech recognition over music and sound effects, so fix obvious mis-hearings using context. "
     "Keep character names, place names, factions and invented terms in their original form. "
     "Keep the speakers' tone: casual, rough, sarcastic, archaic or emotional as in the original; translate swearing "
@@ -134,7 +147,7 @@ GAME_PROMPT = (
     "Output only the Vietnamese translation of the NEW text, nothing else."
 )
 # profile -> (system prompt, how many previous lines to show as context)
-PROFILES = {"meeting": (meeting_prompt(DEFAULT_TOPIC), 3), "game": (GAME_PROMPT, 6)}
+PROFILES = {"meeting": (None, 3), "game": (None, 6)}  # prompt built per line: meeting_prompt / game_prompt
 
 
 def build_user_prompt(text: str, context=None, glossary: str = "", n_context: int = 3) -> str:
@@ -229,10 +242,18 @@ class GoogleTranslator:
     def __init__(self, target="vi", source="en"):
         self.target, self.source = target, source
         self.session = requests.Session()
+        self.rest_until = 0.0
+
+    REST_S = 30  # after a 429 (the free endpoint limits bursts; seen 04/12/2026 with drafts every 0.5 s)
 
     def translate(self, text: str, context=None) -> str:
-        params = {"client": "gtx", "sl": self.source, "tl": self.target, "dt": "t", "q": text}
+        if time.time() < self.rest_until:
+            raise RuntimeError("Google translate resting after 429")
+        # "auto": the source may be English, Chinese or Japanese (languages.py); Google detects it itself
+        params = {"client": "gtx", "sl": "auto", "tl": self.target, "dt": "t", "q": text}
         r = self.session.get(GOOGLE_URL, params=params, timeout=8)
+        if r.status_code == 429:
+            self.rest_until = time.time() + self.REST_S
         r.raise_for_status()
         data = r.json()
         return "".join(part[0] for part in data[0] if part and part[0])
@@ -263,6 +284,7 @@ class GeminiTranslator:
         self.hedge_s, self.give_up_s = HEDGE_S, GIVE_UP_S
         self.profile = "meeting"  # or "game" (set from cfg["profile"])
         self.topic = DEFAULT_TOPIC  # meeting template (TOPICS), set from cfg["topic"]
+        self.source = "en"          # source language (languages.py), set by the engine per line
         self._pool = ThreadPoolExecutor(max_workers=6)
         self.last_model = None
         self.last_error = ""
@@ -345,9 +367,8 @@ class GeminiTranslator:
         return None
 
     def _body(self, text, context):
-        prompt, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
-        if self.profile == "meeting":
-            prompt = meeting_prompt(self.topic)
+        _, n_context = PROFILES.get(self.profile, PROFILES["meeting"])
+        prompt = game_prompt(self.source) if self.profile == "game" else meeting_prompt(self.topic, self.source)
         return {"systemInstruction": {"parts": [{"text": prompt}]},
                 "contents": [{"parts": [{"text": build_user_prompt(text, context, self.glossary, n_context)}]}],
                 "generationConfig": {"temperature": 0.2}}

@@ -10,8 +10,9 @@ Shortcuts: Ctrl+= / Ctrl+- font size · Ctrl+E show/hide English · Ctrl+T pin o
 · Esc or closing the window quits (transcript is saved).
 """
 import queue
-import re
 import time
+
+from .languages import ends_sentence, joiner, tokens
 import tkinter as tk
 
 TICK_MS = 40  # screen refresh; the typewriter reveals about one word per tick
@@ -364,11 +365,11 @@ class Overlay:
             if not out:
                 out.append(text)
                 para = len(text)
-            elif brk or new_speaker or (para > self.PARA_MAX and out[-1].rstrip()[-1:] in ".?!…。"):
+            elif brk or new_speaker or (para > self.PARA_MAX and ends_sentence(out[-1])):
                 out.append("\n" + text)
                 para = len(text)
             else:
-                out.append(" " + text)
+                out.append(joiner(out[-1], text) + text)  # no space between Chinese/Japanese sentences
                 para += len(text) + 1
             labels.append(spk if new_speaker else None)
         return list(zip(out, labels))
@@ -383,14 +384,14 @@ class Overlay:
         parts = self._flow_parts(items)
         toks = []
         for i, (p, spk) in enumerate(parts):
-            words = [m.group(0) for m in re.finditer(r"\s*\S+", p.lstrip() if i == 0 else p)]
+            words = tokens(p.lstrip() if i == 0 else p)  # words, or single CJK characters (languages.py)
             if spk is not None and words:
                 # "Người 2:" in that person's colour at the start of their paragraph
                 toks.append((("\n" if i else "") + speaker_label(spk), f"spk{spk % len(SPEAKER_COLORS)}"))
                 words[0] = " " + words[0].lstrip()
             toks += [(w, "") for w in words]
         live = self._tokens("", partial, tail)
-        if live and toks and not live[0][0][:1].isspace():
+        if live and toks and not live[0][0][:1].isspace() and joiner(toks[-1][0], live[0][0]) == " ":
             live[0] = (" " + live[0][0], live[0][1])  # live words continue the same line
         return toks + live
 
@@ -441,9 +442,8 @@ class Overlay:
         out = []
         for text, tag in ((final, ""), (partial, "partial"), (tail, "tail")):
             text = text.strip() if tag else text.lstrip()
-            for i, m in enumerate(re.finditer(r"\s*\S+", text)):
-                tok = m.group(0)
-                if i == 0 and out and not tok[:1].isspace():
+            for i, tok in enumerate(tokens(text)):
+                if i == 0 and out and not tok[:1].isspace() and joiner(out[-1][0], tok) == " ":
                     tok = " " + tok  # live words continue the same line
                 out.append((tok, tag))
         return out

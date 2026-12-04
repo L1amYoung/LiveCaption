@@ -17,6 +17,7 @@ import webbrowser
 from pathlib import Path
 
 from .app import ROOT
+from .languages import CHOICES as LANG_CHOICES
 from .launcher import LOG, audio_devices, load_cfg, save_cfg, test_key
 
 UI = Path(__file__).resolve().parent / "ui"
@@ -30,12 +31,14 @@ STYLES = [("fast", "Nhanh"), ("balanced", "Cân bằng"), ("steady", "Ít nhảy
 EDITABLE = ("deepgram_api_key", "gemini_api_key", "engine", "device", "second_pass", "accurate_transcript",
             "summarize_on_exit", "offline_translation", "vocabulary", "game_vocabulary", "font_size", "opacity",
             "caption_style", "show_english", "live_partials", "history_open", "transcript_dir", "theme", "topic",
+            "source_lang",
             # Nâng cao: Gemini models + an own OpenAI-compatible endpoint (9router behind a tunnel…)
             "translate_model", "translate_backup", "custom_enabled", "custom_base_url", "custom_api_key",
             "custom_model", "custom_use")
 DEFAULTS = {"engine": "deepgram", "second_pass": True, "accurate_transcript": True, "summarize_on_exit": True,
             "offline_translation": False, "font_size": 20, "opacity": 0.97, "caption_style": "fast",
             "show_english": True, "transcript_dir": "transcripts", "theme": "auto", "topic": "auto",
+            "source_lang": "auto",
             "translate_model": "gemini-3.5-flash-lite", "translate_backup": "gemini-3.1-flash-lite",
             "custom_enabled": False, "custom_base_url": "", "custom_api_key": "", "custom_model": "",
             "custom_use": "refine", "history_open": False, "live_partials": True}
@@ -80,7 +83,7 @@ class Api:
             self._models["ready"] = not missing() and not packages_missing()
         from .translate import GEMINI_MODELS
         return {"cfg": view, "engines": ENGINES, "devices": audio_devices(), "topics": TOPICS, "styles": STYLES,
-                "gemini_models": GEMINI_MODELS, "custom_uses": CUSTOM_USES,
+                "gemini_models": GEMINI_MODELS, "custom_uses": CUSTOM_USES, "source_langs": LANG_CHOICES,
                 "models": dict(self._models), "need_keys": need_keys(cfg),
                 "engine_label": ENGINE_SHORT.get(cfg.get("engine", "deepgram"), "")}
 
@@ -98,6 +101,13 @@ class Api:
     def set_topic(self, topic):
         cfg = load_cfg()
         cfg["topic"] = topic
+        save_cfg(cfg)
+        return True
+
+    def set_source_lang(self, code):
+        """Language spoken in the meeting/video (languages.py): auto, en, zh, zh-TW, ja."""
+        cfg = load_cfg()
+        cfg["source_lang"] = code
         save_cfg(cfg)
         return True
 

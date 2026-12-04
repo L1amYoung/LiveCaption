@@ -26,9 +26,11 @@ def pcm_to_wav(pcm_path: Path) -> bytes:
 def deepgram_paragraphs(cfg: dict, wav: bytes) -> list[str]:
     """Whole recording -> list of paragraphs, each 'Speaker N: text'."""
     terms = [t.strip() for t in cfg.get("vocabulary", "").split(",") if t.strip()]
-    params = [("model", cfg.get("deepgram_model", "nova-3")), ("language", "en"), ("smart_format", "true"),
+    from .languages import get as get_lang, vocab_params
+    lang = get_lang(cfg.get("_lang", "en"))  # the language the live session ended in
+    params = [("model", cfg.get("deepgram_model") or lang.dg_file_model), ("language", lang.deepgram), ("smart_format", "true"),
               ("punctuate", "true"), ("paragraphs", "true"), ("diarize", "true")]
-    params += [("keyterm", t) for t in terms[:50]]
+    params += vocab_params(params[0][1], terms)
     r = requests.post(DEEPGRAM_URL, params=params, data=wav, timeout=600,
                       headers={"Authorization": f"Token {cfg['deepgram_api_key']}", "Content-Type": "audio/wav"})
     r.raise_for_status()

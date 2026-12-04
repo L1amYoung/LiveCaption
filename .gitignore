@@ -12,3 +12,7 @@ dist/
 .venv-build/
 /LiveCaption.exe
 /_internal/
+tests/videos/*.m4a
+tests/videos/*.vtt
+tests/videos/*.out
+tests/videos/*.live.json

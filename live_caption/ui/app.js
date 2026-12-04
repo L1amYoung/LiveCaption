@@ -9,6 +9,13 @@ const TOPIC_HINTS = {
   accounting: "Thuật ngữ kế toán Việt: trích trước, đối chiếu, khoá sổ…",
   general: "Dịch tự nhiên như nói chuyện thường ngày.",
 };
+const LANG_HINTS = {
+  auto: "Tự nhận tiếng Anh, Trung hay Nhật sau vài giây đầu, và tự đổi khi người nói đổi tiếng.",
+  en: "Nghe tiếng Anh.",
+  zh: "Nghe tiếng Trung (phổ thông). Tên người, địa danh dịch theo Hán Việt.",
+  "zh-TW": "Nghe tiếng Trung, chữ phồn thể (Đài Loan, Hồng Kông).",
+  ja: "Nghe tiếng Nhật. Tên giữ phiên âm, xưng hô theo mức lịch sự.",
+};
 const LISTEN_TOGGLES = [
   ["second_pass", "Tự sửa phụ đề", "Nghe lại từng câu sau vài giây, chính xác hơn"],
   ["accurate_transcript", "Bản ghi chính xác khi kết thúc", "Nghe lại cả buổi, tách người nói"],
@@ -17,7 +24,7 @@ const LISTEN_TOGGLES = [
   ["offline_translation", "Bản dịch tạm trên máy", "Hiện nhanh trong lúc chờ Gemini (kém chính xác)"],
 ];
 const DISPLAY_TOGGLES = [
-  ["show_english", "Hiện dòng tiếng Anh", "Bấm Ctrl+E để ẩn/hiện khi đang chạy"],
+  ["show_english", "Hiện dòng gốc", "Câu người nói (Anh, Trung, Nhật) phía trên bản dịch. Ctrl+E để ẩn/hiện"],
   ["history_open", "Mở khung lịch sử khi bắt đầu", "Cửa sổ dài riêng, thêm từng câu sau khi dịch xong (nút Lịch sử hoặc Ctrl+H)"],
 ];
 const THEMES = [["auto", "Theo Windows"], ["light", "Sáng"], ["dark", "Tối"]];
@@ -91,6 +98,13 @@ function renderHome() {
     await api.set_topic(id);
   });
   $("topic-hint").textContent = TOPIC_HINTS[topic] || "";
+  const lang = s.cfg.source_lang || "auto";
+  pills($("langs"), s.source_langs, lang, async (id) => {
+    s.cfg.source_lang = id;
+    renderHome();
+    await api.set_source_lang(id);
+  });
+  $("lang-hint").textContent = LANG_HINTS[lang] || "";
   $("need-keys").hidden = s.need_keys.length === 0;
   renderModels();
   const parts = [];

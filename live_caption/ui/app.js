@@ -157,7 +157,7 @@ function openSettings(jump) {
 // ---------------------------------------------------------------- Nâng cao
 const CUSTOM_HINTS = {
   refine: "Gemini dịch nhanh như thường; vài giây sau model của bạn dịch lại và chỉ thay những từ khác. Hợp với model chậm nhưng hay.",
-  translate: "Model của bạn dịch trước, Gemini chạy song song: câu nào về trước thì hiện. Hợp với model nhanh (dưới ~2 s).",
+  translate: "Model của bạn là bản dịch chính thức. Trong lúc chờ: Gemini dịch nháp phần đang nói, câu đã chốt hiện tạm bản Google; model của bạn xong thì thay vào.",
   minutes: "Chỉ dùng để viết biên bản sau buổi họp; phụ đề vẫn dịch bằng Gemini.",
 };
 function renderAdvanced() {

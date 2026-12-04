@@ -168,6 +168,27 @@ def chat(base_url, api_key, model, messages, timeout=20, temperature=0.2) -> str
     return (json.loads(raw)["choices"][0]["message"].get("content") or "").strip()
 
 
+_NOTE = re.compile(r"^\s*(skipped|risk|risks|note|notes|ghi chú|lưu ý|explanation|giải thích|translation|bản dịch)\s*:", re.I)
+
+
+def clean_translation(out: str) -> str:
+    """Only the translation from a chatty model. 04/12/2026: the tunnel model "Highest" answered
+    "<translation>\\n\\nSkipped: pronoun tone variants…\\nRisk: extra lines…" and the notes reached the screen."""
+    if not out:
+        return out
+    keep = []
+    for line in out.strip().splitlines():
+        if not line.strip():
+            if keep:
+                break  # the translation is the first paragraph; what follows is commentary
+            continue
+        if _NOTE.match(line) and keep:
+            break
+        keep.append(line.strip())
+    text = " ".join(keep).strip()
+    return re.sub(r"^\s*(translation|bản dịch)\s*:\s*", "", text, flags=re.I).strip('"“” ')
+
+
 def list_custom_models(base_url, api_key) -> list:
     url = base_url.rstrip("/")
     url += "/models" if url.endswith("/v1") else "/v1/models"
@@ -196,6 +217,9 @@ def translate_models(cfg) -> tuple:
             models = [name] + models
         elif use == "backup":
             models = models[:1] + [name] + models[1:]
+        elif use == "refine":
+            # last resort: asked only when no Gemini model has quota left (GeminiTranslator.translate)
+            models = models + [name]
     if not cfg.get("gemini_api_key"):
         models = [m for m in models if m.startswith(CUSTOM_PREFIX)]
     return models, custom
@@ -230,6 +254,9 @@ class GeminiTranslator:
         tunnel); models named "custom:<id>" in `models` go there (Cài đặt › Nâng cao)."""
         self.api_key, self.models, self.glossary = api_key, models, glossary
         self.custom = custom or {}
+        # custom model at the end of `models` = last resort only (refine mode), see translate()
+        self.custom_last = bool(models) and models[-1].startswith(CUSTOM_PREFIX) and not models[0].startswith(CUSTOM_PREFIX)
+        self.last_attempted: list = []
         self.rpm = rpm
         self.fallback = fallback or GoogleTranslator(target=target)
         self.fallback_name = "offline" if fallback is not None else "google"
@@ -276,8 +303,8 @@ class GeminiTranslator:
             try:
                 messages = [{"role": "system", "content": body["systemInstruction"]["parts"][0]["text"]},
                             {"role": "user", "content": body["contents"][0]["parts"][0]["text"]}]
-                out = chat(self.custom["base_url"], self.custom["api_key"], model[len(CUSTOM_PREFIX):], messages,
-                           timeout=20, temperature=body["generationConfig"]["temperature"])
+                out = clean_translation(chat(self.custom["base_url"], self.custom["api_key"], model[len(CUSTOM_PREFIX):],
+                                             messages, timeout=60, temperature=body["generationConfig"]["temperature"]))
                 if out:
                     return out
                 self.last_error = f"{model}: empty answer"
@@ -357,6 +384,15 @@ class GeminiTranslator:
         body = self._body(text, context)
         self.last_error = ""
         models = [m for m in self.models if self._budget(m) > 0]
+        if self.custom_last:
+            # "Dịch lại cho hay hơn": the own endpoint already re-translates every line; ask it here only
+            # when every Gemini model is out of quota (04/12/2026: the app fell back to offline instead).
+            models = [m for m in models if not m.startswith(CUSTOM_PREFIX)] or models
+        elif models and models[0].startswith(CUSTOM_PREFIX):
+            # "Dịch chính" with the own endpoint (04/12/2026: "Highest" is the translation): no Gemini hedge.
+            # It is slow (6-36 s): after give_up_s the free fallback shows, and the late answer replaces it.
+            models = models[:1]
+        self.last_attempted = models[:2]
         futures, start = {}, time.time()
         for i, model in enumerate(models[:2]):
             if i == 1:

@@ -137,6 +137,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         self._line_q: dict = {}    # line -> quality of the translation on screen
         self._q_lock = threading.Lock()
         self._draft_for = None     # line id the live Gemini draft (vi_partial) belongs to
+        self._merged_into: dict = {}  # line -> the line it was translated together with
+        self._merge_group: dict = {}  # that line -> the lines merged into it
         self._topic_now = "general"  # detected topic when cfg["topic"] == "auto"
         self._turn_committed: list = []
         self._vi_cache: dict = {}  # sentence -> offline translation
@@ -676,21 +678,37 @@ class GeminiStableEngine(GeminiLiveEngine):
                     with self._lock:
                         last_utt = self._utt - 1
                     self._queue_line(unit, last_utt)
-                elif self.fast is None:
+                elif self.fast is None and not self.cfg.get("live_partials", True):
+                    # older draft path (blocks this worker); _gemini_partials replaces it when on
                     self._maybe_translate_partial()
                 continue
             if self.translator is self.fast:
                 continue  # offline-only mode: _fast_finals already showed the line
+            # A line that was translated together with others is re-translated as the whole group
+            # (04/12/2026: a second-pass fix of a merged line re-translated it alone, so its text
+            # showed twice: inside the merged line and on its own).
+            owner = self._merged_into.get(line, line)
+            group = self._merge_group.get(owner)
+            regrouped = group is not None
+            if regrouped:
+                with self._lock:
+                    text = " ".join(self._line_unit.get(x, "") for x in [owner, *group]).strip()
+                line, merged = owner, list(group)
+            else:
+                merged = []
             # Sentences that piled up while the last request ran go out as ONE request
             # (fewer requests against the free-tier quota: 15/min, 500/day per model).
-            merged = []
-            while not self.finals.empty() and len(text) < 600:
+            while not regrouped and not self.finals.empty() and len(text) < 600:
                 nxt_line, nxt_text = self.finals.queue[0]
                 if nxt_line != (merged[-1] if merged else line) + 1:
                     break  # only merge consecutive lines (a re-translation after a fix stays alone)
                 self.finals.get_nowait()
                 text += " " + nxt_text
                 merged.append(nxt_line)
+            if merged and not regrouped:
+                self._merge_group[line] = list(merged)
+                for m in merged:
+                    self._merged_into[m] = line
             if isinstance(self.translator, GeminiTranslator):
                 # The mode can be switched while running (Ctrl+G): follow it on every line.
                 prof = self.cfg.get("profile", "meeting")
@@ -747,7 +765,8 @@ class GeminiStableEngine(GeminiLiveEngine):
             self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {used}{note}")
             from .translate import refine_model
             better = refine_model(self.cfg)
-            if better and isinstance(self.translator, GeminiTranslator) and used != better:
+            if better and isinstance(self.translator, GeminiTranslator) and used != better \
+                    and better not in self.translator.last_attempted:  # already asked: no second request
                 # Slower, better model (own endpoint): re-translate this line in the background; when it
                 # answers (~5-7 s) only the words that differ change on screen.
                 self.translator.refine(better, text, self.history[:-1], lambda vi_better, put=put: put(2, vi_better))

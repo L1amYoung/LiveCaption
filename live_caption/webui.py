@@ -39,7 +39,7 @@ DEFAULTS = {"engine": "deepgram", "second_pass": True, "accurate_transcript": Tr
             "translate_model": "gemini-3.5-flash-lite", "translate_backup": "gemini-3.1-flash-lite",
             "custom_enabled": False, "custom_base_url": "", "custom_api_key": "", "custom_model": "",
             "custom_use": "refine", "history_open": False, "live_partials": True}
-CUSTOM_USES = [("refine", "Dịch lại cho hay hơn (chậm)"), ("translate", "Dịch chính"), ("minutes", "Chỉ viết biên bản")]
+CUSTOM_USES = [("translate", "Dịch chính"), ("refine", "Dịch lại cho hay hơn (chậm)"), ("minutes", "Chỉ viết biên bản")]
 PORTABLE_SKIP = ("device", "transcript_dir", "offline_models")  # differ per computer
 
 

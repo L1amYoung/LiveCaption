@@ -523,7 +523,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                         continue  # reviewed enough: stop touching it
                 if not new or _words(new) == _words(old):
                     item[2] = None
-                    if new and trusted:
+                    if new and trusted and self.cfg.get("relisten_lock_confirmed", False):
                         item[4] = True  # Gemini heard the same: Deepgram windows must not change it later
                     continue
                 n_old, n_new = len(_words(old)), len(_words(new))

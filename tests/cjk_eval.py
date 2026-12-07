@@ -148,7 +148,10 @@ def _cues(clip: str) -> list:
             cues.append(cur)
         elif cur is not None and line.strip() and not line.startswith(("WEBVTT", "Kind:", "Language:")):
             text = re.sub(r"<[^>]*>", "", html.unescape(line)).strip()  # <font color=...> in some subtitles
-            if lang.startswith("zh"):  # pinyin printed next to the characters (HSK videos)
+            # pinyin printed next to the characters (HSK videos): only lines with tone marks. (Stripping every
+            # Latin letter also removed real English words said in Chinese talks, "BAT", "App Store", and
+            # scored zh-yixi 2 points too low all afternoon on 07/12.)
+            if lang.startswith("zh") and re.search(r"[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]", text):
                 text = re.sub(r"[A-Za-zÀ-ɏ]+", "", text)
             if re.search(r"[぀-ヿ㐀-鿿]", text):  # pinyin / question-number lines carry no CJK: not speech text
                 cur[2] += text

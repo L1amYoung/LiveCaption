@@ -475,3 +475,7 @@ Tiếng Nhật (96-98% theo kana):
    -> `Lang.fixups` + `languages.fix_text`: 皆/大家/お客/奥/お母… + さ + trợ từ -> さん (長さ, 高さ không đụng).
 3. Mất っ/ん nhỏ (怖くな[っ]て, 産[ん]だ), số + パーセント chèn thêm — để nghe lại sửa.
 Bước nghe lại: dòng Gemini đã nghe (kể cả khi không cần sửa) giờ cũng KHÓA, Deepgram không đổi được nữa.
+LƯU Ý ĐO (07/12 ~16h): bộ lọc pinyin (thêm cho HSK3) xóa MỌI chữ Latin trong phụ đề tiếng Trung -> từ tiếng Anh thật
+(BAT, App Store) trong zh-yixi bị tính lỗi; số zh-yixi từ trưa đến 16h thấp ~1.3 điểm. Đã sửa: chỉ dòng có dấu thanh pinyin.
+Chấm lại lần chạy cuối: zh-yixi 96.1%, zh-talk 94.3% (bỏ từ đệm 96.4%), zh-tw 96.7%, zh-friends 98.5%, HSK4-5 98-99%.
+Khóa dòng Gemini chỉ "xác nhận" (không sửa): để tắt (`relisten_lock_confirmed`), chưa đo được lợi.

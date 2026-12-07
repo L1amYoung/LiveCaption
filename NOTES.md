@@ -439,3 +439,14 @@ và KHÓA dòng đó (Deepgram không sửa ngược). zh-yixi 97.5% với 10 l�
 Model offline phát hành: GitHub release `models-cjk-1` (opus-mt-zh-vi.zip, opus-mt-ja-vi.zip, ~72 MB, ghi nguồn CC-BY Helsinki-NLP), đã upload 07/12 theo đồng ý của người dùng; tải + giải nén bằng `models.download()` đã kiểm tra.
 Người dùng KHÔNG bật billing Gemini (07/12): tiếng Trung dựa vào quota miễn phí (gọi thưa + xoay model), Deepgram dự phòng.
 
+
+## Test bằng video luyện thi chứng chỉ HSK / JLPT (07/12 trưa, người dùng yêu cầu)
+Clip trong `tests/cjk_eval.py` (`hsk3`, `hsk45-habits`, `hsk45-sanguan`, `jlpt-n1`, `jlpt-n2`, `jlpt-n3`); phụ đề YouTube loại "thủ công".
+Gemini hết quota hôm đó -> nghe lại CHỈ bằng Deepgram. Kết quả sau nghe lại / tiếng Việt p50, p90:
+- hsk45-habits (V1xjCi-1EKU) 99.4% · 0.25 / 0.62 s
+- hsk45-sanguan (rQRUXjFpjvE) 98.0% · 0.33 / 1.03 s
+- hsk3 đề H31008 (9czthp8na5s) 92.7% · 0.10 / 0.77 s — chỉ ~200 chữ; lệch do số câu "1 2 3 4" giám khảo đọc mà phụ đề không ghi (~4%), 他/它 đồng âm, 儿.
+- jlpt-n2 (Y_fqpQ29jus) 97.9% (kana) · 0.35 / 0.74 s
+- jlpt-n3 (9CkeQGOhznQ) 97.7% · 0.38 / 1.22 s
+- jlpt-n1 (yvQIGoW6r34) 95.4% · 0.31 / 0.53 s — phụ đề là bản máy tạo ("前世戦術を渡しした" = 先日お渡しした), số này không đáng tin.
+Đã loại WM7Z0vupWYA (N1 2023): phụ đề máy tạo ("先行" thay 選考). Đề thi chính thức (H4/H5/H6, JLPT N2…) phần lớn chỉ có chữ in trên hình, không có phụ đề.

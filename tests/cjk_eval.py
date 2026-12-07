@@ -8,6 +8,7 @@ Accuracy = 1 - CER (character error rate) after normalisation: punctuation, spac
 subtitlers leave out (嗯 啊 呃 / えー あの) are removed; full-width digits/letters folded.
 Clips live in tests/videos (not in git); subtitles must be human-made (yt-dlp --write-subs, not auto).
 """
+import html
 import json
 import re
 import sys
@@ -26,6 +27,13 @@ CLIPS = {
     "zh-tw": ("zh-TW", "t7ZI9c6Ze7E.zh-TW.vtt", 30, 210),
     "ja-tokyo": ("ja", "sd6OLoQW0hY.ja.vtt", 14, 194),
     "ja-himi": ("ja", "cjtmDEG-B7U.ja.vtt", 30, 210),
+    # certification-exam listening (07/12/2026): HSK / JLPT style audio with human subtitles
+    "hsk3": ("zh-CN", "9czthp8na5s.zh-Hans.vtt", 60, 240),          # HSK 3 H31008 exam audio (pinyin lines dropped)
+    "hsk45-habits": ("zh-CN", "V1xjCi-1EKU.zh-Hans.vtt", 60, 240),   # HSK 4-5 listening practice, dialogue
+    "hsk45-sanguan": ("zh-CN", "rQRUXjFpjvE.zh.vtt", 60, 240),       # HSK 4-5 listening practice
+    "jlpt-n1": ("ja", "yvQIGoW6r34.ja.vtt", 120, 300),               # JLPT N1 聴解
+    "jlpt-n2": ("ja", "Y_fqpQ29jus.ja.vtt", 60, 240),                # JLPT N2 listening practice
+    "jlpt-n3": ("ja", "9CkeQGOhznQ.ja.vtt", 120, 300),               # JLPT N3 聴解 2025 (subtitles may be machine-made)
 }
 
 FILLERS = {
@@ -138,7 +146,11 @@ def _cues(clip: str) -> list:
             cur = [_ts(m.group(1)), _ts(m.group(2)), ""]
             cues.append(cur)
         elif cur is not None and line.strip() and not line.startswith(("WEBVTT", "Kind:", "Language:")):
-            cur[2] += line.strip()
+            text = re.sub(r"<[^>]*>", "", html.unescape(line)).strip()  # <font color=...> in some subtitles
+            if lang.startswith("zh"):  # pinyin printed next to the characters (HSK videos)
+                text = re.sub(r"[A-Za-zÀ-ɏ]+", "", text)
+            if re.search(r"[぀-ヿ㐀-鿿]", text):  # pinyin / question-number lines carry no CJK: not speech text
+                cur[2] += text
     return [(a, b, t) for a, b, t in cues if start <= a and b <= end]
 
 

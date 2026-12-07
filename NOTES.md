@@ -479,3 +479,6 @@ LƯU Ý ĐO (07/12 ~16h): bộ lọc pinyin (thêm cho HSK3) xóa MỌI chữ La
 (BAT, App Store) trong zh-yixi bị tính lỗi; số zh-yixi từ trưa đến 16h thấp ~1.3 điểm. Đã sửa: chỉ dòng có dấu thanh pinyin.
 Chấm lại lần chạy cuối: zh-yixi 96.1%, zh-talk 94.3% (bỏ từ đệm 96.4%), zh-tw 96.7%, zh-friends 98.5%, HSK4-5 98-99%.
 Khóa dòng Gemini chỉ "xác nhận" (không sửa): để tắt (`relisten_lock_confirmed`), chưa đo được lợi.
+Cuối ngày 07/12: zh-friends 98.3% · p90 0.89 s (1.41 s trước đó là dao động). zh-talk + 5 từ trong ô Từ vựng: 95.1% (bỏ từ đệm 97.2%) · p90 1.06 s.
+zh-talk là clip khó nhất và có trần thấp: Deepgram nghe CẢ FILE 95.7%, Gemini 3.1-flash-lite từng đoạn 94.4%, prompt "clean verbatim"
+(bỏ từ đệm như phụ đề) 94.1% — không cấu hình nào đạt 96% theo thước đo cứng; lệch còn lại: từ đệm phụ đề lược, đồng âm, thuật ngữ trà.

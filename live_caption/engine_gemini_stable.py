@@ -205,6 +205,9 @@ class GeminiStableEngine(GeminiLiveEngine):
                     self.translator = self.fast
                 elif isinstance(self.translator, GeminiTranslator):
                     self.translator.fallback, self.translator.fallback_name = self.fast, "offline"
+        if self.cfg.get("live_partials", True):
+            # load the offline draft model now, while the stream connects (first draft waited 2.7 s, 07/12)
+            threading.Thread(target=self._offline_draft, daemon=True).start()
         super().start()
         threading.Thread(target=self._translate_worker, daemon=True).start()
         if self.fast is not None:
@@ -604,6 +607,9 @@ class GeminiStableEngine(GeminiLiveEngine):
                     self._relisten_used = model
                     return out
                 continue
+            rest = self.__dict__.setdefault("_relisten_rest", {})
+            if time.time() < rest.get(model, 0):
+                continue  # answered 429 recently: do not spend a request (and ~0.5 s) on it every sentence
             tr = self.translator if isinstance(self.translator, GeminiTranslator) else None
             if tr is not None and model in tr._sent and tr._budget(model) <= 0:
                 continue  # leave the free-tier quota to the translations
@@ -613,8 +619,10 @@ class GeminiStableEngine(GeminiLiveEngine):
             try:
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                   headers={"x-goog-api-key": self.cfg["gemini_api_key"]}, json=body, timeout=15)
-                if r.status_code == 429 and tr is not None and model in tr._sent:
-                    tr._rest(model, r)
+                if r.status_code == 429:
+                    rest[model] = time.time() + 600  # free daily quota is usually gone for hours
+                    if tr is not None and model in tr._sent:
+                        tr._rest(model, r)
                 if not r.ok:
                     self._relisten_skips = getattr(self, "_relisten_skips", []) + [f"{model}:{r.status_code}"]
                     continue

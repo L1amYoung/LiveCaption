@@ -50,7 +50,9 @@ LANGS = {
     "ja": Lang("ja", "Tiếng Nhật", "ja", "ja-JP", "ja", True, "Japanese",
                "Keep Japanese names in romaji with their honorific when one is used (Tanaka-san, Sato-sensei); "
                "choose Vietnamese pronouns from the speakers' politeness level (keigo = polite).", dg_file_model="nova-2",
-               draft_model="opus-mt-ja-vi"),
+               draft_model="opus-mt-ja-vi",
+               # 07/12: nova-2 re-listen 96.3 -> 95.3% on ja-tokyo (mixed over runs); 3.1-flash-lite 98.1% (45 s)
+               relisten=("gemini-3.1-flash-lite", "deepgram:nova-3")),
     "zh-TW": Lang("zh-TW", "Trung phồn thể", "zh-TW", "cmn-Hant-TW", "zh-TW", True,
                   "Chinese (Mandarin, Traditional)",
                   "Write Chinese names of people and places in Sino-Vietnamese (Hán Việt) and keep the same "

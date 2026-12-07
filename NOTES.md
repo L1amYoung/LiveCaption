@@ -421,5 +421,15 @@ Kết quả cuối (07/12, cùng 1 bản code, chạy lần lượt từng clip)
 | ja-tokyo | 96.6% (kana) | 96.6% | 0.70 / 1.55 s (chữ gốc p90 đã 1.22 s) |
 | ja-himi | 96.7% (kana) | 96.7% | 0.48 / 1.33 s |
 
+Cập nhật chiều 07/12 (thước đo VI sửa: lần cập nhật tiếng Việt đầu tiên SAU khi chữ gốc của câu hiện; trước đó đòi thêm
+1 lần cập nhật sau mốc kết thúc phụ đề, ja-himi 1.68 -> 0.84 s; test đợi model offline nạp xong như app "Sẵn sàng"
+— máy dev `import ctranslate2` kéo transformers/torch mất 8 s, bản exe không có):
+- Tiếng Việt p90: zh-yixi 1.02 · zh-talk 0.99-1.21 · zh-tw 1.20 · ja-tokyo 0.98 · ja-himi 0.84-1.39 s.
+- Nghe lại tiếng Nhật đổi sang gemini-3.1-flash-lite trước (ja-tokyo 97.6%, ja-himi 97.6-98.5%), nova-2 dự phòng.
+- Tiếng Trung: có Gemini nghe lại 96.0-97.2%; khi Gemini HẾT QUOTA (dự phòng Deepgram) chỉ 95.1-95.6%.
+  Key miễn phí hết quota 3.5-flash, 3.1-flash-lite, flash-lite-latest, 2.5-flash trong ~1 ngày test (~1 lần gọi/câu, ~1.4k token audio/lần).
+  -> cần bật billing Gemini (người dùng quyết) hoặc giảm số lần gọi. Endpoint Highest KHÔNG nhận audio (trả lời bịa, đã thử).
+- Model nghe lại báo 429 thì nghỉ 10 phút (không tốn 1 request + ~0.5 s mỗi câu).
+
 Model offline phát hành: `dist/models/opus-mt-{zh,ja}-vi.zip` (~72 MB), `models.py` trỏ tới GitHub release `models-cjk-1` — CHƯA upload, cần người dùng đồng ý.
 

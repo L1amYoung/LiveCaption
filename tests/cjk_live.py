@@ -45,6 +45,12 @@ def run(clip: str, overrides: dict) -> dict:
     eng = make_engine(cfg.get("engine", "deepgram"), cfg, q, emit, make_translator(cfg))
     eng.start()
     time.sleep(3)
+    # wait for the offline draft model like the app does before people talk. In this dev Python,
+    # `import ctranslate2` also imports its converters -> transformers/torch (8 s); the .exe leaves them out.
+    for _ in range(150):
+        if getattr(eng, "_opus", None):
+            break
+        time.sleep(0.1)
     t0[0] = time.time()
     for n, i in enumerate(range(0, len(pcm), 1600)):
         q.put(pcm[i:i + 1600])
@@ -99,7 +105,10 @@ def analyse(clip: str, events: list, cfg: dict) -> dict:
         if seen is None:
             continue
         src_lags.append(seen - end)
-        vi = next((t for t in vi_times if t >= max(seen, end)), None)
+        # Vietnamese for this cue = first Vietnamese update after its source text was on screen. (Was: after
+        # max(seen, end), which, when speech and translation came before the subtitle's end time, waited for
+        # the NEXT sentence's update: ja-himi showed 1.5-1.9 s for lines translated before they "ended".)
+        vi = next((t for t in vi_times if t > seen), None)
         if vi is not None:
             vi_lags.append(vi - end)
     q = lambda xs, p: round(sorted(xs)[min(len(xs) - 1, int(p * len(xs)))], 2) if xs else None

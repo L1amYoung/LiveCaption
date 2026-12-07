@@ -490,11 +490,21 @@ class GeminiStableEngine(GeminiLiveEngine):
             while window and sum(len(it[1]) for it in window) + len(pcm) > max_bytes:
                 window = window[1:]
             trimmed = len(window) < len(self._recent_turns)  # older audio exists before this window
-            entry = [text, pcm, None, 0]  # text on screen, audio, last suggestion, times reviewed
+            entry = [text, pcm, None, 0, False]  # text on screen, audio, last suggestion, times reviewed, fixed by Gemini
             self._recent_turns.append(entry)
             self._recent_turns[:] = self._recent_turns[-12:]
             window = window + [entry]
-            heard = self._listen_again(b"".join(it[1] for it in window), context if len(window) == 1 else [])
+            # Gemini (better for Chinese/Japanese, limited free quota) hears every Nth window, Deepgram the
+            # others (languages.py relisten_every). A 45 s window holds ~6 lines, so every line is still heard
+            # by Gemini at least once, with ~1/N of the requests (07/12: one request per sentence used up the
+            # free daily quota of 4 models in a day of testing).
+            every = max(1, int(self.cfg.get("relisten_every", get_lang(self.lang).relisten_every)))
+            self._sp_n = getattr(self, "_sp_n", 0) + 1
+            premium = self._sp_n % every == 0
+            heard = self._listen_again(b"".join(it[1] for it in window), context if len(window) == 1 else [],
+                                       premium=premium)
+            # an answer from a text model (Gemini) is trusted over Deepgram's for the lines of the window
+            trusted = not str(getattr(self, "_relisten_used", "")).startswith("deepgram")
             if not heard:
                 self.emit("second_pass", "no answer (quota/error)")
                 continue
@@ -505,9 +515,11 @@ class GeminiStableEngine(GeminiLiveEngine):
                 newest = idx == len(window) - 1
                 if idx == 0 and trimmed and not newest:
                     continue  # the window starts mid-conversation: its first words get clipped
+                if item[4] and not trusted:
+                    continue  # Gemini already corrected this line: Deepgram does not change it back
                 if not newest:
                     item[3] += 1
-                    if item[3] > 3:
+                    if item[3] > 3 and not trusted:
                         continue  # reviewed enough: stop touching it
                 if not new or _words(new) == _words(old):
                     item[2] = None
@@ -518,13 +530,14 @@ class GeminiStableEngine(GeminiLiveEngine):
                     # suspicious split: keep the text on screen. Chinese/Japanese count characters, so a
                     # line that lost 15% lost whole words (zh-talk: 44 -> 34 chars, "当他们" gone, 04/12/2026)
                     continue
-                if not newest and item[2] != _words(new):
+                if not newest and not trusted and item[2] != _words(new):
                     # Older line: change it only when two windows in a row agree (local agreement),
                     # otherwise lines flip back and forth ("Wha" <-> "What?").
                     item[2] = _words(new)
                     continue
                 self._apply_fix(old, new)
                 item[0], item[2] = new, None
+                item[4] = item[4] or trusted
                 changed += 1
             via = getattr(self, "_relisten_used", "?")
             self.emit("second_pass", (f"fixed {changed} line(s)" if changed else "same") + f" via {via}")
@@ -569,7 +582,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             pass
         return ""
 
-    def _listen_again(self, pcm: bytes, context) -> str:
+    def _listen_again(self, pcm: bytes, context, premium: bool = True) -> str:
         import io
         import wave as wavemod
         import requests
@@ -596,6 +609,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         # gemini-flash-lite-latest first: it has its own free-tier quota, so the second pass does not
         # compete with the translations (sharing 3.1-flash-lite, 24 of 33 turns hit the 15/min limit).
         models = self.cfg.get("second_pass_models") or list(get_lang(self.lang).relisten)  # languages.py
+        if not premium:
+            models = [m for m in models if m.startswith("deepgram:")] or models
         for model in models:
             if model.startswith("deepgram:"):
                 # Deepgram nova-3 (pre-recorded): whole-clip tests 99.2-99.4% on the scripted meetings,

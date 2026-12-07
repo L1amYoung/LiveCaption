@@ -431,5 +431,10 @@ Cập nhật chiều 07/12 (thước đo VI sửa: lần cập nhật tiếng Vi
   -> cần bật billing Gemini (người dùng quyết) hoặc giảm số lần gọi. Endpoint Highest KHÔNG nhận audio (trả lời bịa, đã thử).
 - Model nghe lại báo 429 thì nghỉ 10 phút (không tốn 1 request + ~0.5 s mỗi câu).
 
+Nghe lại tiết kiệm quota (07/12 trưa): Deepgram nghe lại mọi câu, Gemini mỗi 3 cửa sổ (`Lang.relisten_every`),
+xoay 3.1-flash-lite -> 3.5-flash -> 3-flash-preview (model 429 nghỉ 10 phút); sửa của Gemini áp ngay cho cả dòng cũ
+và KHÓA dòng đó (Deepgram không sửa ngược). zh-yixi 97.5% với 10 lần gọi Gemini (trước ~33). Deepgram một mình tối đa
+~93% trên zh-yixi (mọi cấu hình, đoạn 45 s) -> tiếng Trung cần Gemini. zh-talk chưa đo lại được: hết quota cả ngày 07/12.
+
 Model offline phát hành: `dist/models/opus-mt-{zh,ja}-vi.zip` (~72 MB), `models.py` trỏ tới GitHub release `models-cjk-1` — CHƯA upload, cần người dùng đồng ý.
 

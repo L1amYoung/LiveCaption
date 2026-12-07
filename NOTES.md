@@ -436,5 +436,6 @@ xoay 3.1-flash-lite -> 3.5-flash -> 3-flash-preview (model 429 nghỉ 10 phút);
 và KHÓA dòng đó (Deepgram không sửa ngược). zh-yixi 97.5% với 10 lần gọi Gemini (trước ~33). Deepgram một mình tối đa
 ~93% trên zh-yixi (mọi cấu hình, đoạn 45 s) -> tiếng Trung cần Gemini. zh-talk chưa đo lại được: hết quota cả ngày 07/12.
 
-Model offline phát hành: `dist/models/opus-mt-{zh,ja}-vi.zip` (~72 MB), `models.py` trỏ tới GitHub release `models-cjk-1` — CHƯA upload, cần người dùng đồng ý.
+Model offline phát hành: GitHub release `models-cjk-1` (opus-mt-zh-vi.zip, opus-mt-ja-vi.zip, ~72 MB, ghi nguồn CC-BY Helsinki-NLP), đã upload 07/12 theo đồng ý của người dùng; tải + giải nén bằng `models.download()` đã kiểm tra.
+Người dùng KHÔNG bật billing Gemini (07/12): tiếng Trung dựa vào quota miễn phí (gọi thưa + xoay model), Deepgram dự phòng.
 

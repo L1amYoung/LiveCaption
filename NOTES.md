@@ -456,3 +456,22 @@ Bản cuối (Highest) đúng; cái sai là BẢN NHÁP offline opus-mt-ja-vi ("
 -> nháp tiếng Nhật = opus-mt-ja-en rồi Argos Anh->Việt, từng vế (`translate.PivotTranslator`, `Lang.draft_models`,
 `translate.load_draft`); ja-vi chỉ còn là dự phòng. m2m100_418M thử và bỏ (0.4-1.1 s, 490 MB, không hay hơn).
 Video tiếng Trung người dùng đưa (MRwLE_3LmmM, clip `zh-friends`): 98.5%, tiếng Việt p50 0.57 / p90 1.41 s.
+
+## Sổ lỗi nhận diện Deepgram Trung/Nhật (07/12 chiều, người dùng yêu cầu "ghi mấy cái sai rồi fix")
+Cách đo: `scratchpad/errors.py` (so chữ gốc live với phụ đề) + thử nhanh tham số bằng stream 3x (`dg_stream.py`:
+ra đúng số như live, zh-tw 94.0%).
+Tiếng Trung (live, trước nghe lại, 91-95.5%):
+1. Mất chữ/cụm giữa câu (框架, 影响, 简单的…) — NHIỀU NHẤT. Không do app (app gửi đủ audio, giữ nguyên chữ final);
+   tham số không đổi gì: AutoGain tắt, endpointing 800, smart_format tắt -> cùng 94.0%. Deepgram live tự bỏ;
+   nghe cả file ít bỏ hơn -> sửa bằng bước nghe lại (Gemini mỗi 3 cửa sổ + Deepgram).
+2. Bỏ từ đệm (就, 那么, 的话呢) — phụ đề có, Deepgram lược. Không phải lỗi nghĩa; thước đo `fix_verb` không tính.
+3. Tên riêng / thuật ngữ / chữ Anh: 福琼->服从, 林奈->灵, 单芽->丹芽, 搜索引擎->受用性, 唱吧->anplan.
+   -> ô Từ vựng (keyterm) CÓ TÁC DỤNG với tiếng Trung: 福琼 2/2, 林奈 2/2, 单芽 2/3 đúng; zh-talk 91.6 -> 92.4%.
+4. Đồng âm 他/她/它, 的/地/得, 墨->末: nghe không phân biệt được; để nghe lại (ngữ cảnh) sửa.
+5. Số: 近1亿 -> "1 0000000" (định dạng số) — ít.
+Tiếng Nhật (96-98% theo kana):
+1. Viết khác (kanji/kana: かわい/可愛, ガラッ/がらっ) — không phải lỗi; chấm theo kana.
+2. Deepgram live bỏ ん của さん trong bản final (interim có): 大家さの代わりに, 皆さに (9 lần/3 phút)
+   -> `Lang.fixups` + `languages.fix_text`: 皆/大家/お客/奥/お母… + さ + trợ từ -> さん (長さ, 高さ không đụng).
+3. Mất っ/ん nhỏ (怖くな[っ]て, 産[ん]だ), số + パーセント chèn thêm — để nghe lại sửa.
+Bước nghe lại: dòng Gemini đã nghe (kể cả khi không cần sửa) giờ cũng KHÓA, Deepgram không đổi được nữa.

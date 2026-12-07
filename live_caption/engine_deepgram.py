@@ -16,7 +16,7 @@ import websockets
 
 from .audio import AutoGain, rms
 from .engine_gemini import SILENCE_100MS
-from .languages import ends_sentence, joiner, units, vocab_params
+from .languages import ends_sentence, fix_text, joiner, units, vocab_params
 from .languages import get as get_lang
 from .engine_gemini_stable import GeminiStableEngine
 
@@ -150,13 +150,13 @@ class DeepgramEngine(GeminiStableEngine):
             kind = msg.get("type")
             if kind == "Results":
                 alt = ((msg.get("channel") or {}).get("alternatives") or [{}])[0]
-                text = self._clean(alt.get("transcript", "")) or ""
+                text = fix_text(self.lang, self._clean(alt.get("transcript", "")) or "")
                 if msg.get("is_final"):
                     runs = self._speaker_runs(alt.get("words") or [])
                     if not runs:  # no diarize: the whole piece, as before
                         runs = [(None, text)] if text else []
                     for spk, piece in runs:
-                        piece = self._clean(piece) or ""
+                        piece = fix_text(self.lang, self._clean(piece) or "")
                         if not piece:
                             continue
                         if self._segs and spk is not None and self._seg_spk is not None and spk != self._seg_spk:

@@ -523,6 +523,8 @@ class GeminiStableEngine(GeminiLiveEngine):
                         continue  # reviewed enough: stop touching it
                 if not new or _words(new) == _words(old):
                     item[2] = None
+                    if new and trusted:
+                        item[4] = True  # Gemini heard the same: Deepgram windows must not change it later
                     continue
                 n_old, n_new = len(_words(old)), len(_words(new))
                 low = float(self.cfg.get("relisten_min_keep", 0.5))  # 0.85 for CJK tested 07/12: no gain (94.9 vs 95.2%)
@@ -635,9 +637,19 @@ class GeminiStableEngine(GeminiLiveEngine):
                 r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                                   headers={"x-goog-api-key": self.cfg["gemini_api_key"]}, json=body, timeout=15)
                 if r.status_code == 429:
-                    rest[model] = time.time() + 600  # free daily quota is usually gone for hours
+                    # the wait Google asks for (per-minute limit: seconds); none given = daily quota likely gone
+                    delay = 60.0
+                    try:
+                        for d in r.json()["error"].get("details", []):
+                            if d.get("retryDelay"):
+                                delay = float(str(d["retryDelay"]).rstrip("s")) + 1
+                    except Exception:
+                        pass
+                    rest[model] = time.time() + delay
                     if tr is not None and model in tr._sent:
                         tr._rest(model, r)
+                elif r.status_code >= 500:
+                    rest[model] = time.time() + 30  # overloaded (503, seen 07/12): try the next model for a while
                 if not r.ok:
                     self._relisten_skips = getattr(self, "_relisten_skips", []) + [f"{model}:{r.status_code}"]
                     continue
@@ -646,6 +658,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self._relisten_used = model
                 return self._clean(re.sub(r"\[[^\]]*\]", "", out)) or ""
             except Exception:
+                rest[model] = time.time() + 30  # timed out: Gemini busy
                 continue
         return ""
 

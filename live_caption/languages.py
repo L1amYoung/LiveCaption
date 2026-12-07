@@ -39,6 +39,8 @@ class Lang:
     relisten: tuple = ("deepgram:nova-3", "gemini-3.1-flash-lite", "gemini-flash-lite-latest")
     # use the first (Gemini) entries of `relisten` only every Nth window; the others go to Deepgram
     relisten_every: int = 1
+    # (regex, replacement) applied to every finished piece the recogniser sends (fix_text)
+    fixups: tuple = ()
     # offline draft models in models/, best first; none available = Google draft
     draft_models: tuple = ()  # first one whose models are downloaded is used (translate.load_draft)
 
@@ -53,6 +55,9 @@ LANGS = {
                "Keep Japanese names in romaji with their honorific when one is used (Tanaka-san, Sato-sensei); "
                "choose Vietnamese pronouns from the speakers' politeness level (keigo = polite).", dg_file_model="nova-2",
                draft_models=("opus-mt-ja-en>argos", "opus-mt-ja-vi"),
+               # Deepgram's live finals drop the ん of さん (07/12: "大家さの代わりに", "皆さに", 9x in 3 min)
+               # while its interims had it. Only words where "…さ" + particle cannot be right (長さ, 高さ are).
+               fixups=((r"(皆|大家|お客|奥|お母|お父|お兄|お姉|おばあ|おじい|赤ちゃ)さ(?=[にのがをはもとへで、。！？]|$)", r"\1さん"),),
                # 07/12: nova-2 re-listen 96.3 -> 95.3% on ja-tokyo (mixed over runs); 3.1-flash-lite 98.1% (45 s)
                relisten=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "deepgram:nova-3"), relisten_every=3),
     "zh-TW": Lang("zh-TW", "Trung phồn thể", "zh-TW", "cmn-Hant-TW", "zh-TW", True,
@@ -81,6 +86,13 @@ def vocab_params(model: str, terms) -> list:
     if model.startswith("nova-3") or model.startswith("flux"):
         return [("keyterm", t) for t in terms]
     return [("keywords", f"{t}:2") for t in terms]
+
+
+def fix_text(code: str, text: str) -> str:
+    """Language-specific corrections of systematic recogniser slips (Lang.fixups)."""
+    for pat, rep in get(code).fixups:
+        text = re.sub(pat, rep, text)
+    return text
 
 
 def has_cjk(text: str) -> bool:

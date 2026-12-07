@@ -34,6 +34,7 @@ CLIPS = {
     "jlpt-n1": ("ja", "yvQIGoW6r34.ja.vtt", 120, 300),               # JLPT N1 聴解
     "jlpt-n2": ("ja", "Y_fqpQ29jus.ja.vtt", 60, 240),                # JLPT N2 listening practice
     "jlpt-n3": ("ja", "9CkeQGOhznQ.ja.vtt", 120, 300),               # JLPT N3 聴解 2025 (subtitles may be machine-made)
+    "zh-friends": ("zh-CN", "MRwLE_3LmmM.zh.vtt", 60, 240),          # HSK 3-4 podcast (user's video, 07/12/2026)
 }
 
 FILLERS = {

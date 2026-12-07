@@ -450,3 +450,9 @@ Gemini hết quota hôm đó -> nghe lại CHỈ bằng Deepgram. Kết quả sa
 - jlpt-n3 (9CkeQGOhznQ) 97.7% · 0.38 / 1.22 s
 - jlpt-n1 (yvQIGoW6r34) 95.4% · 0.31 / 0.53 s — phụ đề là bản máy tạo ("前世戦術を渡しした" = 先日お渡しした), số này không đáng tin.
 Đã loại WM7Z0vupWYA (N1 2023): phụ đề máy tạo ("先行" thay 選考). Đề thi chính thức (H4/H5/H6, JLPT N2…) phần lớn chỉ có chữ in trên hình, không có phụ đề.
+
+## Người dùng thấy tiếng Nhật "dịch sai sai" (07/12 chiều, video ZSmvuf43xoE N5 hội thoại)
+Bản cuối (Highest) đúng; cái sai là BẢN NHÁP offline opus-mt-ja-vi ("(Vỗ tay)", "Vườn trứng là đường số hai").
+-> nháp tiếng Nhật = opus-mt-ja-en rồi Argos Anh->Việt, từng vế (`translate.PivotTranslator`, `Lang.draft_models`,
+`translate.load_draft`); ja-vi chỉ còn là dự phòng. m2m100_418M thử và bỏ (0.4-1.1 s, 490 MB, không hay hơn).
+Video tiếng Trung người dùng đưa (MRwLE_3LmmM, clip `zh-friends`): 98.5%, tiếng Việt p50 0.57 / p90 1.41 s.

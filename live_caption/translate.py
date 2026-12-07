@@ -491,6 +491,46 @@ class OpusTranslator:
         return " ".join(self._cache.get(c, "") for c in clauses).strip()
 
 
+class PivotTranslator:
+    """Japanese -> English (opus-mt-ja-en) -> Vietnamese (Argos, already used for English drafts), clause by
+    clause. 07/12/2026 on an N5 dialogue video: opus-mt-ja-vi wrote "(Vỗ tay)" for どうもありがとうございました and
+    "Vườn trứng là đường số hai" for 甲子園は何番線ですか; the pivot gives "Cảm ơn rất nhiều", "Từ 9 giờ đến 4 giờ,
+    ngày nghỉ là ngày gì?" at 0.1-0.35 s. (m2m100_418M direct: no better, 0.4-1.1 s, 490 MB.) One clause per
+    Argos call: given two sentences it often dropped one."""
+
+    def __init__(self, first, second):
+        self.first, self.second = first, second
+        self.last_model, self.last_error = "offline", ""
+        self._cache: dict = {}
+        self._lock = threading.Lock()
+
+    def translate(self, text: str, context=None) -> str:
+        out = []
+        for c in [c.strip() for c in OpusTranslator._CLAUSE.findall(text or "") if c.strip()]:
+            if c not in self._cache:
+                vi = self.second.translate(self.first.translate(c), beam=1)
+                with self._lock:
+                    self._cache[c] = vi
+                    while len(self._cache) > 2000:
+                        self._cache.pop(next(iter(self._cache)))
+            out.append(self._cache[c])
+        return " ".join(out).strip()
+
+
+def load_draft(root, spec: str):
+    """Offline draft translator for a languages.py `draft_models` entry, or None if its models are missing.
+    "opus-mt-zh-vi": one model; "opus-mt-ja-en>argos": that model, then Argos English -> Vietnamese."""
+    first, _, then = spec.partition(">")
+    folder = OpusTranslator.folder(root, first)
+    if folder is None:
+        return None
+    if not then:
+        return OpusTranslator(folder)
+    if then == "argos" and ArgosTranslator.available(root):
+        return PivotTranslator(OpusTranslator(folder), ArgosTranslator(root, "", "general"))
+    return None
+
+
 ARGOS_DIR = "models/argos_en_vi/translate-en_vi-1_9"
 # Kept in English, as Vietnamese IT teams say them (the offline model turned "OTP" into
 # "máy ợ nóng", "staging" into "dàn xếp", "code" into "mật mã").

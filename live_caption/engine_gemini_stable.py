@@ -859,7 +859,7 @@ class GeminiStableEngine(GeminiLiveEngine):
     def _offline_draft(self):
         """Offline draft model of the language being heard (languages.py draft_model), loaded once;
         None when the language has none or it is not downloaded (then Google drafts)."""
-        name = get_lang(self.lang).draft_model
+        name = "|".join(get_lang(self.lang).draft_models)
         cache = self.__dict__.setdefault("_opus", {})
         if name in cache:
             return cache[name]
@@ -868,13 +868,16 @@ class GeminiStableEngine(GeminiLiveEngine):
             if name in cache:
                 return cache[name]
             from .app import ROOT
-            from .translate import OpusTranslator
-            folder = OpusTranslator.folder(ROOT, name)
-            try:
-                cache[name] = OpusTranslator(folder) if folder else None
-            except Exception as e:
-                self.emit("error", f"Offline draft model: {str(e)[:100]}")
-                cache[name] = None
+            from .translate import load_draft
+            found = None
+            for spec in get_lang(self.lang).draft_models:
+                try:
+                    found = load_draft(ROOT, spec)
+                except Exception as e:
+                    self.emit("error", f"Offline draft model {spec}: {str(e)[:100]}")
+                if found is not None:
+                    break
+            cache[name] = found
         return cache[name]
 
     def _draft(self, text, context):

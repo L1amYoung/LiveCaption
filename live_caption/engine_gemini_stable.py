@@ -501,8 +501,11 @@ class GeminiStableEngine(GeminiLiveEngine):
             every = max(1, int(self.cfg.get("relisten_every", get_lang(self.lang).relisten_every)))
             self._sp_n = getattr(self, "_sp_n", 0) + 1
             premium = self._sp_n % every == 0
-            heard = self._listen_again(b"".join(it[1] for it in window), context if len(window) == 1 else [],
-                                       premium=premium)
+            ctx = context if len(window) == 1 else []
+            if premium and get_lang(self.lang).cjk and self.cfg.get("relisten_vote", True):
+                heard = self._vote_listen(b"".join(it[1] for it in window), ctx, "".join(it[0] for it in window))
+            else:
+                heard = self._listen_again(b"".join(it[1] for it in window), ctx, premium=premium)
             # an answer from a text model (Gemini) is trusted over Deepgram's for the lines of the window
             trusted = not str(getattr(self, "_relisten_used", "")).startswith("deepgram")
             if not heard:
@@ -584,7 +587,29 @@ class GeminiStableEngine(GeminiLiveEngine):
             pass
         return ""
 
-    def _listen_again(self, pcm: bytes, context, premium: bool = True) -> str:
+    def _vote_listen(self, pcm: bytes, context, current: str) -> str:
+        """Chinese/Japanese: Gemini and Deepgram hear the window at the same time; the result is their
+        majority vote with the text on screen (rover.py; zh-talk 94.7 / 94.3 -> 95.9%, 07/12/2026)."""
+        import io
+        import wave as wavemod
+        from concurrent.futures import ThreadPoolExecutor
+        from .rover import vote
+        buf = io.BytesIO()
+        with wavemod.open(buf, "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(pcm)
+        self._relisten_used = ""
+        with ThreadPoolExecutor(2) as ex:
+            fg = ex.submit(self._listen_again, pcm, context, True, True)
+            fd = ex.submit(self._deepgram_transcribe, buf.getvalue(), "nova-3", self.cfg.get("vocabulary", ""))
+            gem, dgt = fg.result(), fd.result()
+        if gem and dgt:
+            self._relisten_used = f"vote({self._relisten_used})"
+            return vote(dgt, gem, current)
+        if dgt and not gem:
+            self._relisten_used = "deepgram:nova-3"
+        return gem or dgt
+
+    def _listen_again(self, pcm: bytes, context, premium: bool = True, gemini_only: bool = False) -> str:
         import io
         import wave as wavemod
         import requests
@@ -613,6 +638,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         models = self.cfg.get("second_pass_models") or list(get_lang(self.lang).relisten)  # languages.py
         if not premium:
             models = [m for m in models if m.startswith("deepgram:")] or models
+        elif gemini_only:
+            models = [m for m in models if not m.startswith("deepgram:")]
         for model in models:
             if model.startswith("deepgram:"):
                 # Deepgram nova-3 (pre-recorded): whole-clip tests 99.2-99.4% on the scripted meetings,

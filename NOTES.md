@@ -482,3 +482,8 @@ Khóa dòng Gemini chỉ "xác nhận" (không sửa): để tắt (`relisten_lo
 Cuối ngày 07/12: zh-friends 98.3% · p90 0.89 s (1.41 s trước đó là dao động). zh-talk + 5 từ trong ô Từ vựng: 95.1% (bỏ từ đệm 97.2%) · p90 1.06 s.
 zh-talk là clip khó nhất và có trần thấp: Deepgram nghe CẢ FILE 95.7%, Gemini 3.1-flash-lite từng đoạn 94.4%, prompt "clean verbatim"
 (bỏ từ đệm như phụ đề) 94.1% — không cấu hình nào đạt 96% theo thước đo cứng; lệch còn lại: từ đệm phụ đề lược, đồng âm, thuật ngữ trà.
+ROVER (07/12 tối): `live_caption/rover.py` — Trung/Nhật: ở lượt nghe lại có Gemini, gọi song song Gemini + Deepgram, bỏ phiếu
+từng ký tự với chữ đang hiện (khung = Deepgram). Offline 45 s: zh-talk 94.7/94.3 -> 95.9, zh-tw 96.7/97.0 -> 97.0.
+Live (Gemini mỗi 2 cửa sổ; zh-TW bỏ 3-flash-preview vì phồn thể kém): zh-tw 97.0%, zh-talk 95.3-95.9% (bỏ từ đệm 97.3-97.9%),
+zh-yixi 95.0-95.9%; p90 0.96-1.13 s. Chỉ 3-7 lượt/clip thực sự có Gemini (503 / giới hạn free) -> tiếng Trung dao động 95-97%
+theo việc Gemini miễn phí có rảnh không. Người dùng không bật billing.

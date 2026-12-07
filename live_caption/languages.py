@@ -50,7 +50,7 @@ LANGS = {
     "zh": Lang("zh", "Tiếng Trung", "zh-CN", "cmn-Hans-CN", "zh-CN", True, "Chinese (Mandarin, Simplified)",
                "Write Chinese names of people and places in Sino-Vietnamese (Hán Việt), e.g. 岐山 = Kỳ Sơn, "
                "王小明 = Vương Tiểu Minh, and keep the same reading for a name every time it occurs. "
-               "Translate Chinese idioms (成语) by meaning.", draft_models=("opus-mt-zh-vi",), relisten=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "deepgram:nova-3"), relisten_every=3),
+               "Translate Chinese idioms (成语) by meaning.", draft_models=("opus-mt-zh-vi",), relisten=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "deepgram:nova-3"), relisten_every=2),
     "ja": Lang("ja", "Tiếng Nhật", "ja", "ja-JP", "ja", True, "Japanese",
                "Keep Japanese names in romaji with their honorific when one is used (Tanaka-san, Sato-sensei); "
                "choose Vietnamese pronouns from the speakers' politeness level (keigo = polite).", dg_file_model="nova-2",
@@ -63,7 +63,7 @@ LANGS = {
     "zh-TW": Lang("zh-TW", "Trung phồn thể", "zh-TW", "cmn-Hant-TW", "zh-TW", True,
                   "Chinese (Mandarin, Traditional)",
                   "Write Chinese names of people and places in Sino-Vietnamese (Hán Việt) and keep the same "
-                  "reading for a name every time it occurs. Translate idioms by meaning.", draft_models=("opus-mt-zh-vi",), relisten=("gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "deepgram:nova-3"), relisten_every=3),
+                  "reading for a name every time it occurs. Translate idioms by meaning.", draft_models=("opus-mt-zh-vi",), relisten=("gemini-3.1-flash-lite", "gemini-3.5-flash", "deepgram:nova-3"), relisten_every=2),
 }
 # choices shown in the app, in order
 CHOICES = [(AUTO, "Tự động")] + [(k, v.name_vi) for k, v in LANGS.items()]

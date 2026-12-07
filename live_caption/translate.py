@@ -443,6 +443,54 @@ class GeminiTranslator:
         return self.fallback.translate(text)
 
 
+class OpusTranslator:
+    """Offline Chinese/Japanese -> Vietnamese draft (Helsinki-NLP opus-mt-zh-vi / opus-mt-ja-vi, converted
+    to CTranslate2 int8, ~75 MB each). ~0.1-0.2 s per sentence on CPU, no quota, no network.
+
+    Only for the live draft: weaker than Gemini/Highest, whose translation replaces it within seconds.
+    Why (04/12/2026): online drafts set the response time. Google free took 0.5-2.1 s per new sentence
+    and answered 429 after bursts; Gemini Flash-Lite 0.8-1.5 s. With these the Vietnamese p90 stayed
+    1.4-2.6 s after the speech; the goal is ~1.2 s."""
+
+    def __init__(self, folder):
+        import ctranslate2
+        import sentencepiece as spm
+        from pathlib import Path
+        d = Path(folder)
+        self.tr = ctranslate2.Translator(str(d), device="cpu", compute_type="int8", inter_threads=2, intra_threads=2)
+        self.src = spm.SentencePieceProcessor(model_file=str(d / "source.spm"))
+        self.tgt = spm.SentencePieceProcessor(model_file=str(d / "target.spm"))
+        self.last_model, self.last_error = "offline", ""
+        self._cache: dict = {}  # clause -> Vietnamese (insertion order = age)
+        self._cache_lock = threading.Lock()
+
+    @staticmethod
+    def folder(root, name: str):
+        from pathlib import Path
+        d = Path(root) / "models" / name
+        return d if name and (d / "model.bin").exists() else None
+
+    # A clause ends at a comma / full stop; text after the last one is the clause still being spoken.
+    _CLAUSE = re.compile(r"[^，,、。！？!?；;：:]+[，,、。！？!?；;：:]*")
+
+    def translate(self, text: str, context=None) -> str:
+        """Clause by clause, with a cache: while a sentence grows, only its newest clause is translated
+        (07/12/2026, i5 4 cores: whole growing sentence 0.25 s p50 / 0.71 s p90; re-translating the full
+        prefix each time is the known cost of "re-translation" live MT). The finished sentence's draft
+        then comes almost free from the cache."""
+        clauses = [c.strip() for c in self._CLAUSE.findall(text or "") if c.strip()]
+        todo = [c for c in dict.fromkeys(clauses) if c not in self._cache]
+        if todo:
+            batch = [self.src.encode(c, out_type=str) + ["</s>"] for c in todo]
+            res = self.tr.translate_batch(batch, beam_size=1, max_decoding_length=200)
+            with self._cache_lock:
+                for c, r in zip(todo, res):
+                    self._cache[c] = self.tgt.decode(r.hypotheses[0]).strip()
+                while len(self._cache) > 2000:
+                    self._cache.pop(next(iter(self._cache)))
+        return " ".join(self._cache.get(c, "") for c in clauses).strip()
+
+
 ARGOS_DIR = "models/argos_en_vi/translate-en_vi-1_9"
 # Kept in English, as Vietnamese IT teams say them (the offline model turned "OTP" into
 # "máy ợ nóng", "staging" into "dàn xếp", "code" into "mật mã").

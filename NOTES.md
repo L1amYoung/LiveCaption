@@ -395,3 +395,31 @@ sau đó cần 2 lần liên tiếp đồng ý mới đổi (tránh lật qua l�
 - nova-2 không nhận `keyterm` (lỗi 400, app kết nối lại mãi) -> `vocab_params()` dùng `keywords`.
 - Google miễn phí trả 429 khi gọi dồn -> nghỉ 30 s, nháp chuyển sang Gemini.
 - Tự động: mất ~6-10 s đầu (đang nghe tiếng Anh) -> chọn hẳn ngôn ngữ nếu biết trước.
+
+## Đạt mục tiêu tốc độ cho Trung/Nhật (07/12)
+Tiếng Việt p90 từ 1.4-2.6 s xuống ~1.1 s. Từng nguyên nhân (đo bằng `debug_drafts=true` -> sự kiện `draft_dbg`):
+- Google miễn phí chậm (0.5-2.1 s/câu mới) + 429; Gemini Flash-Lite 0.8-1.5 s; Edge translator token đã đóng (404)
+  -> nháp OFFLINE: Helsinki opus-mt zh->vi / ja->vi (CTranslate2 int8, `translate.OpusTranslator`, `Lang.draft_model`).
+- Nháp của câu vừa chốt nằm trong `_translate_worker` -> phải chờ Gemini câu trước -> tách ra `_early_draft` (chạy ngay ở `_queue_line`).
+- Nháp song song tranh CPU (i5 4 nhân, 3 bản cùng lúc chậm 2-3 lần) -> vòng nháp chỉ 1 bản một lúc, luôn bản mới nhất.
+- Dịch lại cả câu đang dài ra mỗi lần (vấn đề "re-translation" trong nghiên cứu dịch song song) -> dịch theo vế (dấu phẩy) + cache.
+- Đoạn ngắn đang chờ ghép (`_carry`) không được dịch nháp -> nháp = carry + chữ đang nói.
+- Model nạp 2 lần cùng lúc (5.7 s câu đầu) -> khóa riêng + nạp sẵn khi bắt đầu.
+- Vòng nháp không chạy khi bật Argos (tiếng Anh) -> giờ luôn chạy, chỉ nhường tiếng Anh cho Argos.
+Độ chính xác: Gemini 3.5 Flash hết quota miễn phí trong ngày (429) -> nghe lại tiếng Trung dùng gemini-3.1-flash-lite trước
+(45 s/đoạn: 97.4 / 94.4 / 97.1%; 3-flash-preview 97.1/93.9/70.4; 2.5-flash 87.4/92.0/97.3), Deepgram dự phòng.
+Tiếng Nhật nghe lại vẫn Deepgram nova-2 (nghe cả file 97.9-98.7% kana, ngang Gemini 98.1%, không tốn quota).
+Thước đo thêm `fix_verb` (tests/cjk_eval.py `cer_verbatim`): từ đệm (那, 呢, 的话, 就是…) người nói có nói nhưng phụ đề bỏ thì không tính lỗi.
+Thử và bỏ: chặn bản sửa làm mất >15% chữ (94.9 vs 95.2%, không lợi; `relisten_min_keep` vẫn chỉnh được).
+Kết quả cuối (07/12, cùng 1 bản code, chạy lần lượt từng clip):
+
+| clip | sau nghe lại | bỏ qua từ đệm | tiếng Việt p50 / p90 |
+|---|---|---|---|
+| zh-yixi | 97.2% | 97.2% | 0.65 / 1.11 s |
+| zh-talk | 95.3% | 97.3% | 0.77 / 1.45 s |
+| zh-tw | 96.8% | 96.8% | 0.58 / 1.22 s |
+| ja-tokyo | 96.6% (kana) | 96.6% | 0.70 / 1.55 s (chữ gốc p90 đã 1.22 s) |
+| ja-himi | 96.7% (kana) | 96.7% | 0.48 / 1.33 s |
+
+Model offline phát hành: `dist/models/opus-mt-{zh,ja}-vi.zip` (~72 MB), `models.py` trỏ tới GitHub release `models-cjk-1` — CHƯA upload, cần người dùng đồng ý.
+

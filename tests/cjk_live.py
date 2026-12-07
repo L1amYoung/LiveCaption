@@ -75,23 +75,24 @@ def analyse(clip: str, events: list, cfg: dict) -> dict:
     # what is on screen over time (finished + live source text), normalised
     shown, done, timeline = "", "", []
     for t, k, x in events:
+        # Japanese: kana readings (kanji vs kana); the finished part is normalised once per line
         if k == "en_final":
-            done += x.strip()
+            done += norm(x, lang, lang == "ja")
             shown = done
         elif k == "en_partial":
-            shown = done + (x or "")
+            shown = done + norm(x or "", lang, lang == "ja")
         else:
             continue
-        timeline.append((t, norm(shown, lang)))
+        timeline.append((t, shown))
     vi_times = [t for t, k, x in events if (k == "vi_partial" and x) or (k == "vi_line" and x and x[1])]
     src_lags, vi_lags, pos = [], [], 0
     for start, end, text in reference(clip):
-        tail = norm(text, lang)[-3:]
+        tail = norm(text, lang, lang == "ja")[-3:]
         if not tail:
             continue
         seen = None
         for t, s in timeline:
-            i = s.find(tail, max(0, pos - 20))
+            i = s.find(tail, max(0, pos - 20), pos + 300)  # not a repeat far ahead
             if i >= 0:
                 seen, pos = t, i + len(tail)
                 break
@@ -103,7 +104,7 @@ def analyse(clip: str, events: list, cfg: dict) -> dict:
             vi_lags.append(vi - end)
     q = lambda xs, p: round(sorted(xs)[min(len(xs) - 1, int(p * len(xs)))], 2) if xs else None
     out = {"clip": clip, "engine": cfg.get("engine", "deepgram"), "acc_char": round(acc["char"], 4),
-           "acc_read": round(acc["read"], 4), "fix_char": round(acc2["char"], 4), "fix_read": round(acc2["read"], 4),
+           "acc_read": round(acc["read"], 4), "fix_char": round(acc2["char"], 4), "fix_read": round(acc2["read"], 4), "fix_verb": round(acc2["verb"], 4),
            "fixes": sum(1 for _, k, _ in events if k == "en_fix"), "cues": len(reference(clip)), "matched": len(src_lags),
            "src_p50": q(src_lags, .5), "src_p90": q(src_lags, .9), "vi_p50": q(vi_lags, .5), "vi_p90": q(vi_lags, .9),
            "lines": sum(1 for _, k, _ in events if k == "en_final"), "errors": [x for _, k, x in events if k == "error"][:3]}

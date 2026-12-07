@@ -4,6 +4,7 @@
     (or the "Tải model offline" button in the start window; "Không tải, dùng Gemini" skips it)
 
 - Argos en->vi (~76 MB): instant Vietnamese draft shown before Gemini's translation.
+- opus-mt zh->vi, ja->vi (~75 MB each): the same for Chinese and Japanese.
 - sherpa-onnx streaming zipformer (int8, ~70 MB kept): speech recognition for the `offline` engine.
 The app works without them (Deepgram/Gemini only); they make the first translation faster and
 allow fully offline captions.
@@ -22,6 +23,14 @@ MODELS = [
     # (name, folder that proves it is installed, url, archive type, extract into)
     ("Argos dịch EN→VI (~76 MB)", "argos_en_vi/translate-en_vi-1_9",
      "https://argos-net.com/v1/translate-en_vi-1_9.argosmodel", "zip", "argos_en_vi"),
+    # Chinese/Japanese -> Vietnamese instant drafts (translate.OpusTranslator, languages.py draft_model).
+    # Helsinki-NLP opus-mt-zh-vi / opus-mt-ja-vi (CC-BY 4.0), converted to CTranslate2 int8 by us:
+    #   python -m ctranslate2.converters.transformers --model Helsinki-NLP/opus-mt-zh-vi
+    #     --output_dir models/opus-mt-zh-vi --quantization int8 --copy_files source.spm target.spm
+    ("Dịch nháp Trung→Việt (~75 MB)", "opus-mt-zh-vi",
+     "https://github.com/L1amYoung/LiveCaption/releases/download/models-cjk-1/opus-mt-zh-vi.zip", "zip", ""),
+    ("Dịch nháp Nhật→Việt (~75 MB)", "opus-mt-ja-vi",
+     "https://github.com/L1amYoung/LiveCaption/releases/download/models-cjk-1/opus-mt-ja-vi.zip", "zip", ""),
     ("sherpa-onnx nghe tiếng Anh (tải ~320 MB, giữ ~70 MB)", "sherpa-onnx-streaming-zipformer-en-2023-06-26",
      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
      "sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2", "tar", ""),

@@ -33,6 +33,36 @@ FILLERS = {
     "ja": ["えー", "えっと", "ええと", "あのー", "あの", "その", "まあ", "うーん", "えぇ", "ええ", "あー", "うん"],
 }
 _PUNCT = re.compile(r"[\s\W_]+", re.UNICODE)
+# Discourse markers people say and subtitlers usually leave out. Used ONLY by cer_verbatim(): an
+# insertion that consists of these (heard, said, but not in the subtitle) is not counted as an error.
+# Substitutions and deletions of them still count.
+MARKERS = {
+    # multi-character markers and sentence particles only: 就/也/的/地 carry meaning, they still count
+    "zh": ["的话", "就是", "然后", "那个", "这个", "那么", "其实", "那", "呢", "吧", "嘛", "呀", "啦", "哈"],
+    "ja": ["ですね", "まあ", "ちょっと"],
+}
+
+
+def cer_verbatim(ref: str, hyp: str, lang: str) -> float:
+    """Levenshtein CER (as cer()) where inserting a character of a discourse marker in `hyp` is free
+    (see MARKERS). Substituting or deleting reference characters always costs 1."""
+    marks = MARKERS["ja" if lang.startswith("ja") else "zh"]
+    free = [False] * len(hyp)
+    for m in marks:
+        for i in range(len(hyp)):
+            if hyp.startswith(m, i):
+                free[i:i + len(m)] = [True] * len(m)
+    if not ref:
+        return 0.0
+    prev = [0] * (len(hyp) + 1)
+    for j in range(1, len(hyp) + 1):
+        prev[j] = prev[j - 1] + (0 if free[j - 1] else 1)
+    for i, rc in enumerate(ref, 1):
+        cur = [i]
+        for j, hc in enumerate(hyp, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + (0 if free[j - 1] else 1), prev[j - 1] + (rc != hc)))
+        prev = cur
+    return prev[-1] / len(ref)
 
 
 _CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -69,9 +99,15 @@ def norm(text: str, lang: str, reading: bool = False) -> str:
     text = _PUNCT.sub("", text)
     text = _CN_NUM.sub(lambda m: _cn_value(m.group(0)), text)
     if reading:
-        import pykakasi
-        text = "".join(x["hira"] for x in pykakasi.kakasi().convert(text))
+        global _KAKASI
+        if _KAKASI is None:
+            import pykakasi
+            _KAKASI = pykakasi.kakasi()
+        text = "".join(x["hira"] for x in _KAKASI.convert(text))
     return text
+
+
+_KAKASI = None
 
 
 def cer(ref: str, hyp: str) -> float:
@@ -166,6 +202,9 @@ def score(clip: str, hyp: str) -> dict:
     ref_text = "".join(t for _, _, t in reference(clip))
     out = {"char": 1 - cer(norm(ref_text, lang), norm(hyp, lang))}
     out["read"] = 1 - cer(norm(ref_text, lang, True), norm(hyp, lang, True)) if lang == "ja" else out["char"]
+    # same, but discourse markers that were said and left out of the subtitle are not errors
+    out["verb"] = 1 - (cer_verbatim(norm(ref_text, lang, True), norm(hyp, lang, True), lang) if lang == "ja"
+                       else cer_verbatim(norm(ref_text, lang), norm(hyp, lang), lang))
     return out
 
 

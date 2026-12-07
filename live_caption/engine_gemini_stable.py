@@ -213,7 +213,8 @@ class GeminiStableEngine(GeminiLiveEngine):
             if isinstance(self.translator, GeminiTranslator):
                 # The offline line is already on screen, so Gemini may take its time.
                 self.translator.hedge_s, self.translator.give_up_s = 2.5, 8.0
-        elif isinstance(self.translator, GeminiTranslator) and self.cfg.get("live_partials", True):
+        if isinstance(self.translator, GeminiTranslator) and self.cfg.get("live_partials", True):
+            # drafts while speaking; with Argos (English only) _fast_partials does English, this the rest
             threading.Thread(target=self._gemini_partials, daemon=True).start()
         if self.second_pass and self.client_vad:
             threading.Thread(target=self._second_pass, daemon=True).start()
@@ -431,9 +432,32 @@ class GeminiStableEngine(GeminiLiveEngine):
             self._line_time[line] = time.time()
             self._line_unit[line] = unit
         self.finals.put((line, unit))
+        if self.cfg.get("live_partials", True) and isinstance(self.translator, GeminiTranslator)                 and not (self.fast is not None and self.lang == "en"):  # English + Argos: _fast_finals does it
+            threading.Thread(target=self._early_draft, args=(line, unit), daemon=True).start()
         self.emit("en_line", (line, unit, getattr(self, "_cur_speaker", None)))  # history pairs it with vi_line; speaker for colours
         if self.fast is not None and self.lang == "en":  # Argos is English -> Vietnamese only
             self.fast_q.put((line, unit))
+
+    def _early_draft(self, line: int, unit: str):
+        """Draft translation of a sentence the moment it is finished (offline model / Google, 0.1-0.5 s).
+        Not in _translate_worker: that thread waits for Gemini/Highest on the previous sentence (1-3 s),
+        so a draft made there came late (07/12/2026: VI p90 1.4-2.6 s). Rank 0: never replaces a
+        Gemini/Highest line; skipped when the line was merged into another or already translated."""
+        t0 = time.time()
+        vi = self._draft(unit, list(self.history[-3:]))
+        if self.cfg.get("debug_drafts"):
+            self.emit("draft_dbg", ("early", line, round(time.time() - t0, 2), bool(vi), self._line_q.get(line, -1)))
+        if not vi:
+            return
+        with self._q_lock:
+            if self._line_q.get(line, -1) >= 0 or line in self._merged_into:
+                return
+            self._line_q[line] = 0
+        self._show_line(line, vi, True)
+        draft = self._draft_for
+        if draft is not None and line >= draft:
+            self._draft_for = None
+            self.emit("vi_partial", "")  # this line now holds the sentence the live draft showed
 
     def _second_pass(self):
         """Second listening pass for accuracy. The live model is fast but makes mistakes
@@ -486,8 +510,11 @@ class GeminiStableEngine(GeminiLiveEngine):
                     item[2] = None
                     continue
                 n_old, n_new = len(_words(old)), len(_words(new))
-                if not (0.5 <= n_new / max(1, n_old) <= 2.0):
-                    continue  # suspicious split: keep the text on screen
+                low = float(self.cfg.get("relisten_min_keep", 0.5))  # 0.85 for CJK tested 07/12: no gain (94.9 vs 95.2%)
+                if not (low <= n_new / max(1, n_old) <= 2.0):
+                    # suspicious split: keep the text on screen. Chinese/Japanese count characters, so a
+                    # line that lost 15% lost whole words (zh-talk: 44 -> 34 chars, "当他们" gone, 04/12/2026)
+                    continue
                 if not newest and item[2] != _words(new):
                     # Older line: change it only when two windows in a row agree (local agreement),
                     # otherwise lines flip back and forth ("Wha" <-> "What?").
@@ -496,7 +523,8 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self._apply_fix(old, new)
                 item[0], item[2] = new, None
                 changed += 1
-            self.emit("second_pass", f"fixed {changed} line(s)" if changed else "same")
+            via = getattr(self, "_relisten_used", "?")
+            self.emit("second_pass", (f"fixed {changed} line(s)" if changed else "same") + f" via {via}")
 
     def _apply_fix(self, old: str, new: str):
         """Replace an English line on screen and re-translate the Vietnamese line that held it."""
@@ -548,7 +576,8 @@ class GeminiStableEngine(GeminiLiveEngine):
         vocab = self.cfg.get("vocabulary", "")
         lang = get_lang(self.lang)
         prompt = (f"Transcribe this {lang.prompt_source} speech exactly, word for word, with punctuation"
-                  + (", in Chinese characters. " if lang.code.startswith("zh") else
+                  + (", in Traditional Chinese characters. " if lang.code == "zh-TW" else
+                     ", in Simplified Chinese characters. " if lang.code.startswith("zh") else
                      ", in normal Japanese writing (kanji and kana). " if lang.code == "ja" else ". ")
                   + ("Speakers may be from Singapore and use Singlish words, written this way: lah, leh, lor, meh, "
                      "wah (not 'what'), can or not, jialat, shiok, sian, paiseh, alamak, kiasu. "
@@ -572,6 +601,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                     continue
                 out = self._deepgram_transcribe(buf.getvalue(), model[9:], vocab)
                 if out:
+                    self._relisten_used = model
                     return out
                 continue
             tr = self.translator if isinstance(self.translator, GeminiTranslator) else None
@@ -586,9 +616,11 @@ class GeminiStableEngine(GeminiLiveEngine):
                 if r.status_code == 429 and tr is not None and model in tr._sent:
                     tr._rest(model, r)
                 if not r.ok:
+                    self._relisten_skips = getattr(self, "_relisten_skips", []) + [f"{model}:{r.status_code}"]
                     continue
                 parts = r.json()["candidates"][0].get("content", {}).get("parts", [])
                 out = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+                self._relisten_used = model
                 return self._clean(re.sub(r"\[[^\]]*\]", "", out)) or ""
             except Exception:
                 continue
@@ -761,15 +793,6 @@ class GeminiStableEngine(GeminiLiveEngine):
                 # (only the words that differ change on screen).
                 if put(1, vi_late):
                     self.emit("status", f"{self.LABEL} · nghe: {self.model} · dịch: {model} (trễ)")
-            if self.cfg.get("live_partials", True) and isinstance(self.translator, GeminiTranslator):
-                # Google draft of the whole finished sentence at once (~0.3 s): its last words were
-                # never in a live draft, and Gemini/Highest take 1.5-3 s. Rank 0, so it never
-                # replaces their answer (04/12/2026: VI p90 2.3-2.6 s without this).
-                def quick_line(t=text, ctx=list(self.history[-3:]), put=put):
-                    v = self._draft(t, ctx)
-                    if v:
-                        put(0, v)
-                threading.Thread(target=quick_line, daemon=True).start()
             try:
                 if isinstance(self.translator, GeminiTranslator):
                     vi = self.translator.translate(text, context=self.history, late=late)
@@ -810,6 +833,27 @@ class GeminiStableEngine(GeminiLiveEngine):
 
     PARTIAL_EVERY_S = 0.5  # draft translation of the words being spoken, at most this often
 
+    def _offline_draft(self):
+        """Offline draft model of the language being heard (languages.py draft_model), loaded once;
+        None when the language has none or it is not downloaded (then Google drafts)."""
+        name = get_lang(self.lang).draft_model
+        cache = self.__dict__.setdefault("_opus", {})
+        if name in cache:
+            return cache[name]
+        # one load (own lock): two threads loading at once took 5.7 s for the first draft (07/12)
+        with self.__dict__.setdefault("_opus_lock", threading.Lock()):
+            if name in cache:
+                return cache[name]
+            from .app import ROOT
+            from .translate import OpusTranslator
+            folder = OpusTranslator.folder(ROOT, name)
+            try:
+                cache[name] = OpusTranslator(folder) if folder else None
+            except Exception as e:
+                self.emit("error", f"Offline draft model: {str(e)[:100]}")
+                cache[name] = None
+        return cache[name]
+
     def _draft(self, text, context):
         """Draft translation of an unfinished sentence. Google (default): ~0.3 s, free, no quota, so the
         Vietnamese can follow the speech within ~1 s (04/12/2026, Chinese/Japanese tests: Gemini drafts
@@ -817,6 +861,12 @@ class GeminiStableEngine(GeminiLiveEngine):
         cfg draft_translator = "gemini": Gemini Flash-Lite instead (better, spare quota only)."""
         if self.cfg.get("draft_translator", "google") == "gemini" and isinstance(self.translator, GeminiTranslator):
             return self.translator.quick(text, context)
+        offline = self._offline_draft()
+        if offline is not None:
+            try:
+                return offline.translate(text)
+            except Exception:
+                pass
         if getattr(self, "_google", None) is None:
             from .translate import GoogleTranslator
             self._google = GoogleTranslator(target=self.cfg.get("target_language", "vi"))
@@ -833,35 +883,61 @@ class GeminiStableEngine(GeminiLiveEngine):
         so Vietnamese appears while people talk instead of after the sentence ends (04/12/2026: apps such
         as Tolkora feel faster because of this). The draft shows as the live line; the finished
         translation of the sentence (Gemini / own endpoint) replaces it, only the words that differ change."""
-        from concurrent.futures import ThreadPoolExecutor
-        pool = ThreadPoolExecutor(max_workers=2)
         self._google = None
         seq = 0
-        state = {"shown": 0}
+        state = {"shown": 0, "busy": False}
+        if self._offline_draft() is not None:  # load + warm up now: loading on the first draft cost 4-6 s
+            self._offline_draft().translate("你好")
+        dbg = self.emit if self.cfg.get("debug_drafts") else (lambda *_: None)
         cur_line, last_src, last_t = -1, "", 0.0
+        pending = False
         while not self._stop.is_set():
-            self._interim_evt.wait(0.25)
+            self._interim_evt.wait(0.05 if pending else 0.25)
             self._interim_evt.clear()
             with self._lock:
                 interim = self._interim
+            if self.fast is not None and self.lang == "en":
+                continue  # English with Argos: _fast_partials
+            # A finished piece too short to translate alone waits in _carry for the next one (up to
+            # 2.5 s); it is on screen, so the draft covers it too (07/12/2026: "卖掉了" had no
+            # Vietnamese for 2.7 s).
+            carry = self._carry
+            src = (carry + joiner(carry, interim) + interim).strip() if carry and interim else (carry or interim)
             line_now = self._next_line
             if line_now != cur_line:
-                # a sentence was just committed: what is still in `interim` belongs to it until new words come
-                cur_line, last_src = line_now, interim
+                dbg("draft_dbg", ("line", line_now, src[:20]))
+                cur_line = line_now
+                if not carry:
+                    # a sentence was just queued (its own draft: _early_draft); what is in `src` now belongs to it
+                    last_src = src
+                    continue
+                # else: the kept tail (_carry) is not in the queued line: draft it now (07/12: waited 1.2 s)
+            # offline draft (~0.1-0.5 s, no quota): every 0.25 s; online (Google): every 0.5 s.
+            # One draft at a time, always of the newest text: parallel drafts slowed each other 2-3x
+            # on a 4-core PC and held up the finished sentence's draft.
+            every = 0.25 if self._offline_draft() is not None else self.PARTIAL_EVERY_S
+            if src == last_src or units(src) < 2 or state["busy"] or time.time() - last_t < every:
+                pending = src != last_src and units(src) >= 2  # look again in 50 ms
                 continue
-            if interim == last_src or units(interim) < 3 or time.time() - last_t < self.PARTIAL_EVERY_S:
-                continue
-            last_src, last_t = interim, time.time()
+            pending = False
+            last_src, last_t = src, time.time()
             seq += 1
+            state["busy"] = True
 
-            def run(text=interim, n=seq, line=cur_line, context=list(self.history[-3:])):
-                vi = self._draft(text, context)
-                # still the same unfinished sentence, and newer than the draft on screen?
-                if vi and n > state["shown"] and self._next_line == line:
-                    state["shown"] = n
-                    self._draft_for = line  # the id this sentence gets when it is committed
-                    self.emit("vi_partial", vi)
-            pool.submit(run)
+            def run(text=src, n=seq, line=cur_line, context=list(self.history[-3:])):
+                try:
+                    t0 = time.time()
+                    vi = self._draft(text, context)
+                    dbg("draft_dbg", ("done", n, round(time.time() - t0, 2), bool(vi), self._next_line == line, text[-8:]))
+                    # still the same unfinished sentence, and newer than the draft on screen?
+                    if vi and n > state["shown"] and self._next_line == line:
+                        state["shown"] = n
+                        self._draft_for = line  # the id this sentence gets when it is committed
+                        self.emit("vi_partial", vi)
+                finally:
+                    state["busy"] = False
+                    self._interim_evt.set()  # newer text may be waiting
+            threading.Thread(target=run, daemon=True).start()
 
     def _fast_partials(self):
         """Offline translation of the text being spoken, in frozen chunks.

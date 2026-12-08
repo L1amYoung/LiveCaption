@@ -492,3 +492,4 @@ bằng Gemini, ăn chung quota với bước nghe lại -> nghe lại không đ�
 không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepgram: zh-talk 95.1%, zh-yixi 94.9% — không đo được phần Gemini.
 
 08/12: người dùng chọn tiếng Trung = miễn phí (Gemini free khi rảnh + Deepgram), KHÔNG billing; đã upload opus-mt-ja-en.zip lên release models-cjk-1 (đồng ý của người dùng), tải + giải nén đã kiểm tra.
+- 08/12: Release **v1.2.0** (latest) — tiếng Trung/Nhật, nháp offline, nghe lại bỏ phiếu Gemini+Deepgram. Zip 66 MB, đã kiểm không có config.json/key.

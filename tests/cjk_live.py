@@ -36,6 +36,13 @@ def run(clip: str, overrides: dict) -> dict:
     apply_mode(cfg, "meeting")
     cfg.update({"source_lang": {"zh-CN": "zh", "zh-TW": "zh-TW", "ja": "ja"}[lang], "topic": "general",
                 "accurate_transcript": False, "offline_translation": False, "custom_enabled": False})
+    # LC_USER_CONFIG=<config.json of a real install>: translate with that install's own endpoint (Highest), as
+    # the user's app does. Without it the test translates with Gemini, which also spends the Gemini quota the
+    # second pass needs (07-08/12/2026: the second pass then got no Gemini answer at all).
+    user_cfg = os.environ.get("LC_USER_CONFIG")
+    if user_cfg:
+        u = json.load(open(user_cfg, encoding="utf-8"))
+        cfg.update({k: v for k, v in u.items() if k.startswith("custom_") or k in ("translate_model", "translate_backup")})
     cfg.update(overrides)
     w = wave.open(str(window_wav(clip)))
     pcm = np.frombuffer(w.readframes(w.getnframes()), np.int16)

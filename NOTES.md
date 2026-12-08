@@ -487,3 +487,6 @@ từng ký tự với chữ đang hiện (khung = Deepgram). Offline 45 s: zh-ta
 Live (Gemini mỗi 2 cửa sổ; zh-TW bỏ 3-flash-preview vì phồn thể kém): zh-tw 97.0%, zh-talk 95.3-95.9% (bỏ từ đệm 97.3-97.9%),
 zh-yixi 95.0-95.9%; p90 0.96-1.13 s. Chỉ 3-7 lượt/clip thực sự có Gemini (503 / giới hạn free) -> tiếng Trung dao động 95-97%
 theo việc Gemini miễn phí có rảnh không. Người dùng không bật billing.
+08/12 sáng: test nay có `LC_USER_CONFIG=D:/test/LiveCaption/config.json` để dịch bằng Highest như máy người dùng (trước đó test dịch
+bằng Gemini, ăn chung quota với bước nghe lại -> nghe lại không được gọi Gemini). Sáng 08/12: 3.1-flash-lite quá tải (45 s audio >40 s
+không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepgram: zh-talk 95.1%, zh-yixi 94.9% — không đo được phần Gemini.

@@ -76,14 +76,20 @@ def cer_verbatim(ref: str, hyp: str, lang: str) -> float:
 
 _CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
 _CN_UNIT = {"十": 10, "百": 100, "千": 1000, "万": 10000, "萬": 10000, "亿": 10 ** 8, "億": 10 ** 8}
-_CN_NUM = re.compile("[零〇一二两三四五六七八九十百千万萬亿億]+")
+# Arabic digits right before a unit belong to it: "1亿" = 100000000 (was read as "1" + "亿"=0 -> "10", so
+# zh-talk's "近1亿" vs the app's "100000000" counted 7 wrong characters, 08/12/2026).
+_CN_NUM = re.compile("(?:[0-9]+(?=[十百千万萬亿億]))?[零〇一二两三四五六七八九十百千万萬亿億]+")
 
 
 def _cn_value(s: str):
-    """'两千' -> 2000, '九十八' -> 98, '一九九八' -> 1998 (digit by digit when there is no unit)."""
+    """'两千' -> 2000, '九十八' -> 98, '一九九八' -> 1998 (digit by digit when there is no unit), '1亿' -> 100000000."""
+    lead = re.match("[0-9]+", s)
+    if lead:
+        s = s[lead.end():]
     if not any(c in _CN_UNIT for c in s):
-        return "".join(str(_CN_DIGIT[c]) for c in s)
-    total = section = num = 0
+        return (lead.group(0) if lead else "") + "".join(str(_CN_DIGIT[c]) for c in s)
+    total = section = 0
+    num = int(lead.group(0)) if lead else 0
     for c in s:
         if c in _CN_DIGIT:
             num = _CN_DIGIT[c]

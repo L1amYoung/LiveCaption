@@ -54,10 +54,14 @@ def run(clip: str, overrides: dict) -> dict:
     time.sleep(3)
     # wait for the offline draft model like the app does before people talk. In this dev Python,
     # `import ctranslate2` also imports its converters -> transformers/torch (8 s); the .exe leaves them out.
-    for _ in range(150):
+    # Cold start (first run after the PC slept, 08/12/2026 15:05) took >15 s: zh-talk showed no
+    # Vietnamese for 26 s and VI p90 2.94 s instead of 1.1 s. Wait up to 90 s, and say so if it never loads.
+    for _ in range(900):
         if getattr(eng, "_opus", None):
             break
         time.sleep(0.1)
+    else:
+        print("WARNING: offline draft model not loaded; latency will be wrong", file=sys.stderr)
     t0[0] = time.time()
     for n, i in enumerate(range(0, len(pcm), 1600)):
         q.put(pcm[i:i + 1600])

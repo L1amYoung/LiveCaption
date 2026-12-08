@@ -493,3 +493,22 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
 
 08/12: người dùng chọn tiếng Trung = miễn phí (Gemini free khi rảnh + Deepgram), KHÔNG billing; đã upload opus-mt-ja-en.zip lên release models-cjk-1 (đồng ý của người dùng), tải + giải nén đã kiểm tra.
 - 08/12: Release **v1.2.0** (latest) — tiếng Trung/Nhật, nháp offline, nghe lại bỏ phiếu Gemini+Deepgram. Zip 66 MB, đã kiểm không có config.json/key.
+
+## 08/12 chiều: tiếng Trung — sửa bị ghi đè, sửa thước đo số
+- Đo lại 15:05 (quota Gemini mới, dịch bằng Highest): zh-tw 96.7%, zh-talk 94.4%, zh-yixi 94.7%. zh-talk VI p90 2.94 s là lỗi
+  test: máy vừa thức, model nháp offline nạp >15 s (dev Python kéo torch), 26 s đầu không có nháp. Chạy lại: p90 1.09 s.
+  Test nay đợi model tới 90 s và cảnh báo nếu không nạp được.
+- Gemini nghe lại MỌI cửa sổ (relisten_every=1): zh-yixi 94.1%, zh-talk 94.65% — không hơn, tốn gấp đôi quota -> giữ every=2.
+- Lỗi thật: các lượt bỏ phiếu sau đè lên sửa của lượt trước (dòng đang hiện là 1 phiếu): zh-yixi 24/39 lần sửa bị đổi lại,
+  7 về đúng chữ cũ ("所谓的" thêm lúc 38.8 s, mất lúc 46.2 s). Thêm `relisten_refix` (mặc định "agree": dòng Gemini đã sửa chỉ đổi
+  khi 2 cửa sổ liền nhau cùng đồng ý; "lock" không đổi nữa; "free" như cũ). agree: zh-yixi 95.1, zh-talk 95.05 -> tốt hơn ~0.5-1 điểm;
+  lock: 94.5 / 94.5.
+- Lỗi thước đo: "1亿" bị chuẩn hóa thành "10" (chỉ đọc 亿) -> app ghi đúng "100000000" bị tính sai 7 chữ. Sửa `_CN_NUM` nhận số Ả Rập
+  trước đơn vị. zh-talk 95.05 -> 96.0%; các clip khác không đổi.
+- gemini-3.5-flash đứng đầu: hết quota ngày, không trả lời -> chưa đo được. Ô Từ vựng cho zh-yixi (搜索引擎, 唱吧, 酷讯, 天网, maze): 94.2%,
+  唱吧 đúng nhưng 搜索引擎 -> 收信新, maze -> 妹子 vẫn sai.
+- Kiểm tra cuối (mặc định: every=2 + agree): zh-yixi 95.65% · p90 1.28 s; zh-tw 96.5% · 1.11 s; zh-talk 95.6% (bỏ từ đệm 97.6%) · 2.66 s
+  (Deepgram trả chữ Trung chậm lượt này: src p90 2.44 s so với 0.8 s thường — mạng sau khi máy thức).
+- Tổng kết tiếng Trung miễn phí: zh-friends 98.3, HSK4-5 98-99.4, zh-tw 96.5-97.0, zh-talk 95.6-96.0 (bỏ từ đệm 97.6-97.9),
+  zh-yixi 94.1-95.7. zh-yixi chưa đạt 96%: lỗi còn lại là thuật ngữ công nghệ + từ nối (那么/就是/的话呢) cả Deepgram và Gemini
+  Flash-Lite đều bỏ. Từng đạt 97.5% khi gemini-3.5-flash trả lời -> cần model mạnh hơn (quota free 3.5-flash rất ít).

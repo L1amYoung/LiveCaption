@@ -520,6 +520,14 @@ class GeminiStableEngine(GeminiLiveEngine):
                     continue  # the window starts mid-conversation: its first words get clipped
                 if item[4] and not trusted:
                     continue  # Gemini already corrected this line: Deepgram does not change it back
+                # A line Gemini already corrected, heard again by Gemini: each vote is 2 of 3 with the line on
+                # screen as one voter, so words Gemini added once were often voted out the next window
+                # (08/12/2026, Gemini every window: zh-yixi 24 of 39 fixes changed again, 7 back to the old
+                # text, "所谓的" added at 38.8 s and removed at 46.2 s). relisten_refix: "agree" = change it
+                # only when two windows in a row agree; "lock" = never; "free" = as any line (before 08/12).
+                refix = self.cfg.get("relisten_refix", "agree")
+                if item[4] and trusted and refix == "lock":
+                    continue
                 if not newest:
                     item[3] += 1
                     if item[3] > 3 and not trusted:
@@ -535,7 +543,7 @@ class GeminiStableEngine(GeminiLiveEngine):
                     # suspicious split: keep the text on screen. Chinese/Japanese count characters, so a
                     # line that lost 15% lost whole words (zh-talk: 44 -> 34 chars, "当他们" gone, 04/12/2026)
                     continue
-                if not newest and not trusted and item[2] != _words(new):
+                if not newest and (not trusted or (item[4] and refix == "agree")) and item[2] != _words(new):
                     # Older line: change it only when two windows in a row agree (local agreement),
                     # otherwise lines flip back and forth ("Wha" <-> "What?").
                     item[2] = _words(new)

@@ -490,3 +490,5 @@ theo việc Gemini miễn phí có rảnh không. Người dùng không bật bi
 08/12 sáng: test nay có `LC_USER_CONFIG=D:/test/LiveCaption/config.json` để dịch bằng Highest như máy người dùng (trước đó test dịch
 bằng Gemini, ăn chung quota với bước nghe lại -> nghe lại không được gọi Gemini). Sáng 08/12: 3.1-flash-lite quá tải (45 s audio >40 s
 không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepgram: zh-talk 95.1%, zh-yixi 94.9% — không đo được phần Gemini.
+
+08/12: người dùng chọn tiếng Trung = miễn phí (Gemini free khi rảnh + Deepgram), KHÔNG billing; đã upload opus-mt-ja-en.zip lên release models-cjk-1 (đồng ý của người dùng), tải + giải nén đã kiểm tra.

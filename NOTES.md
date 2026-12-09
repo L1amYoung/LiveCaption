@@ -512,3 +512,29 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
 - Tổng kết tiếng Trung miễn phí: zh-friends 98.3, HSK4-5 98-99.4, zh-tw 96.5-97.0, zh-talk 95.6-96.0 (bỏ từ đệm 97.6-97.9),
   zh-yixi 94.1-95.7. zh-yixi chưa đạt 96%: lỗi còn lại là thuật ngữ công nghệ + từ nối (那么/就是/的话呢) cả Deepgram và Gemini
   Flash-Lite đều bỏ. Từng đạt 97.5% khi gemini-3.5-flash trả lời -> cần model mạnh hơn (quota free 3.5-flash rất ít).
+
+## 09/12: tách bước nghe lại, đo nhấp nháy, kiểu phụ đề cho Trung/Nhật
+- `live_caption/relisten.py`: Line, Policy (mọi `relisten_*` trong cfg), decide/correct, split_by_lines — hàm thuần, chứa
+  lý do + số đo của từng luật. Engine chỉ gom cửa sổ, gọi nghe lại, gọi `correct()` và hiện các dòng "fixed".
+  `debug_relisten=true` -> sự kiện `relisten_dbg` {via, trusted, trimmed, heard, lines: [(turn, old, piece, why)]}.
+- `tests/relisten_replay.py <run.live.json> key=value...`: chạy lại các quyết định với cấu hình khác, vài giây, không quota.
+  Kiểm tra: replay cùng cấu hình = đúng chữ của lượt live (zh-yixi 88.01 = 88.01 trên các dòng có nghe lại).
+  Thử trên lượt 09/12: refix free/lock, max_cut 6/12, min_keep 0.7, lock_confirmed, skip_first=false, max_reviews 1/6
+  -> mặc định tốt nhất hoặc ngang; skip_first=false -1..-1.6 điểm; max_reviews=1 zh-yixi +0.8 nhưng zh-talk -0.1 (1 lượt, không đổi).
+- Luật mới 08-09/12: dòng Gemini đã sửa chỉ đổi khi 2 cửa sổ liền nhau cùng gợi ý (ít nhất 1 Gemini, cửa sổ Deepgram
+  được tính); chặn xóa >= 8 ký tự liền; chặn Deepgram-một-mình thêm >= 8 ký tự liền (ja-tokyo 96.0 -> 97.7%).
+- `tests/erasure.py` (trong cjk_live.py): ne_live = chữ tiếng Việt dòng đang nói bị xóa / chữ cuối cùng; ne_lines = dòng
+  đã xong bị viết lại. Trung/Nhật: ne_live 0.6-1.7, ne_lines 1.0-1.5 (tiếng Anh steady 0.33).
+- `live_caption/drafts.py`: kiểu phụ đề (Ctrl+M) quyết định cách hiện bản nháp Trung/Nhật (`STYLE_DRAFT_HOLD`):
+  fast = none (mặc định), balanced = mask:3, steady = agree. zh-talk / ja-tokyo, ne_live và VI p90:
+  none 1.06/1.35 · 0.98/1.32 s; mask:3 0.64/0.88 · 1.07/1.55 s; agree 0.04/0.06 · 1.94/2.45 s; mask:2 không lợi;
+  agree + xả khi ngừng 0.35-0.6 s làm nhấp nháy quay lại (model dịch viết lại cả chữ đầu câu) -> `draft_flush_s` tắt mặc định.
+- Kết quả (mặc định, có nghe lại): zh-talk 95.5-96.2% (bỏ từ đệm 97.6-98.0) · VI p90 0.93-1.05 s; zh-yixi 95.4-96.2% · 0.9-1.08 s;
+  zh-tw 96.5-97.5% · 1.1 s; zh-friends 98.5% · 0.73 s; ja-tokyo 97.7% (kana) · 1.3-2.2 s; ja-himi 97.6% · 1.4 s.
+  Cùng code dao động ~±0.7 điểm giữa các lượt -> zh-talk / zh-yixi trung bình ~95.8%, sát 96%.
+  Một lượt ja-tokyo 09/12 hỏng (57%): máy ngủ giữa lượt (không có chữ từ 97 s tới 632 s), không phải lỗi code.
+- Còn lại để vượt 96% chắc chắn cho Trung: phiếu bầu thứ 3 chạy trên máy (SenseVoice / Paraformer qua sherpa-onnx,
+  ~230 MB) — chờ người dùng đồng ý cài; hoặc Gemini trả phí (người dùng đã từ chối).
+- Nghiên cứu bên thứ 3 (09/12): LocalAgreement (whisper_streaming), masking (Google, Arivazhagan 2020), stable partial
+  (Azure / Amazon), Pipecat (bộ xử lý tách rời), Meet + Gemini Live Translate (2-3 s là "điểm ngọt"), Soniox (số tự công bố),
+  SenseVoice/Paraformer (CPU ~15-20x thời gian thực).

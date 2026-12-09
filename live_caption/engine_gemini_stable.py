@@ -20,7 +20,9 @@ import time
 
 from .audio import AutoGain, rms
 from .engine_gemini import SILENCE_100MS, GeminiLiveEngine
-from .languages import get as get_lang, joiner, tokens, units, vocab_params
+from .languages import get as get_lang, joiner, units, vocab_params
+from .drafts import STYLE_DRAFT_HOLD, DraftHold
+from .relisten import Line, Policy, Window, correct, tok as _tok, words as _words
 from .translate import GeminiTranslator
 
 
@@ -31,49 +33,6 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _ENDS_SENTENCE = re.compile(r"[.!?。！？][\"')\]」』]*\s*$")
 _SENTENCE_STOP = re.compile(r"[.!?][\"')\]]*(?=\s)|[。！？][」』]*")
 _CJK = re.compile(r"[　-ヿ㐀-鿿가-힯＀-￯]+")
-
-
-def _split_by_lines(lines: list, heard: str) -> list:
-    """`heard` transcribes the audio of all `lines` together. Cut it back into one piece per line,
-    by aligning words, so every line of the window can be corrected (not only the last one)."""
-    import difflib
-    raw = tokens(heard)  # words; single characters for Chinese/Japanese (no spaces there)
-    b = [_tok(w) for w in raw]
-    a, bounds = [], []
-    for line in lines:
-        a += [_tok(w) for w in tokens(line)]
-        bounds.append(len(a))
-    ops = difflib.SequenceMatcher(a=a, b=b, autojunk=False).get_opcodes()
-
-    def to_b(i):  # position between words in `a` -> position in `b`
-        if i >= len(a):
-            return len(b)
-        for op, i1, i2, j1, j2 in ops:
-            if i1 <= i < i2 or (i1 == i2 == i):
-                if i == i1:
-                    return j1
-                if op == "equal":
-                    return j1 + (i - i1)
-                return j1 + round((i - i1) * (j2 - j1) / max(1, i2 - i1))
-        return len(b)
-
-    # Words heard after the last matching word belong to the NEXT sentence: its first words are
-    # already in the audio when a sentence is closed. Keeping them duplicated text on screen
-    # ("for the day if you are" twice) and left cut words ("jag" for "jaguars"), tested 03/12/2026.
-    equal = [(i2, j2) for op, i1, i2, j1, j2 in ops if op == "equal"]
-    if equal:
-        last_a, last_b = equal[-1]
-        # keep as many words after the last match as the old text had there (a corrected last word,
-        # "law" -> "lah"), but not more
-        last_match = min(len(b), last_b + (len(a) - last_a))
-    else:
-        last_match = len(b)
-    out, start = [], 0
-    for n, end in enumerate(bounds):
-        stop = last_match if n == len(bounds) - 1 else to_b(end)
-        out.append("".join(raw[to_b(start):max(to_b(start), stop)]).strip())
-        start = end
-    return out
 
 
 def _tail_after(prev_text: str, heard: str) -> str:
@@ -98,21 +57,6 @@ def _tail_after(prev_text: str, heard: str) -> str:
     if end_b is None:
         return ""
     return " ".join(raw[end_b:]).strip()
-
-
-def _tok(word: str) -> str:
-    """One word without punctuation/case (keeps positions, unlike _words)."""
-    return "".join(c for c in word.lower() if c.isalnum())
-
-
-def _words(text: str) -> list:
-    """Lower-case words without punctuation, for comparing transcripts."""
-    out = []
-    for w in tokens(text.lower()):  # Chinese/Japanese: one character per "word"
-        w = "".join(c for c in w if c.isalnum() or c == "'")
-        if w:
-            out.append(w)
-    return out
 
 
 class GeminiStableEngine(GeminiLiveEngine):
@@ -170,7 +114,7 @@ class GeminiStableEngine(GeminiLiveEngine):
         self._second_audio: dict = {}  # turn -> PCM bytes
         self._turn_pcm: list = []
         self._line_unit: dict = {}     # translated line id -> English text it covers
-        self._recent_turns: list = []  # [text as now shown, PCM] of the last turns (second-pass window)
+        self._recent_turns: list = []  # relisten.Line of the last turns (second-pass window)
         # Meeting recording for the accurate transcript (accurate.py), only with a Deepgram key.
         self._rec = None
         self.recording_path = None
@@ -487,10 +431,10 @@ class GeminiStableEngine(GeminiLiveEngine):
             # (Deepgram whole clip 99.2-99.4%; a 3-turn window that fixed only the last line: 96.7%).
             window = self._recent_turns[-int(self.cfg.get("second_pass_turns", 6)):]
             max_bytes = int(self.cfg.get("second_pass_max_s", 45)) * 32000
-            while window and sum(len(it[1]) for it in window) + len(pcm) > max_bytes:
+            while window and sum(len(ln.pcm) for ln in window) + len(pcm) > max_bytes:
                 window = window[1:]
             trimmed = len(window) < len(self._recent_turns)  # older audio exists before this window
-            entry = [text, pcm, None, 0, False]  # text on screen, audio, last suggestion, times reviewed, fixed by Gemini
+            entry = Line(text=text, pcm=pcm, turn=turn)
             self._recent_turns.append(entry)
             self._recent_turns[:] = self._recent_turns[-12:]
             window = window + [entry]
@@ -502,57 +446,28 @@ class GeminiStableEngine(GeminiLiveEngine):
             self._sp_n = getattr(self, "_sp_n", 0) + 1
             premium = self._sp_n % every == 0
             ctx = context if len(window) == 1 else []
+            audio = b"".join(ln.pcm for ln in window)
             if premium and get_lang(self.lang).cjk and self.cfg.get("relisten_vote", True):
-                heard = self._vote_listen(b"".join(it[1] for it in window), ctx, "".join(it[0] for it in window))
+                heard = self._vote_listen(audio, ctx, "".join(ln.text for ln in window))
             else:
-                heard = self._listen_again(b"".join(it[1] for it in window), ctx, premium=premium)
+                heard = self._listen_again(audio, ctx, premium=premium)
             # an answer from a text model (Gemini) is trusted over Deepgram's for the lines of the window
             trusted = not str(getattr(self, "_relisten_used", "")).startswith("deepgram")
             if not heard:
                 self.emit("second_pass", "no answer (quota/error)")
                 continue
-            pieces = _split_by_lines([it[0] for it in window], heard)
+            # which corrections reach the screen: relisten.py (pure, replayable: tests/relisten_replay.py)
+            policy = Policy.from_cfg(self.cfg, get_lang(self.lang).cjk)
+            result = correct(Window(lines=window, trimmed=trimmed), heard, trusted, policy)
             changed = 0
-            for idx, (item, new) in enumerate(zip(window, pieces)):
-                old = item[0]
-                newest = idx == len(window) - 1
-                if idx == 0 and trimmed and not newest:
-                    continue  # the window starts mid-conversation: its first words get clipped
-                if item[4] and not trusted:
-                    continue  # Gemini already corrected this line: Deepgram does not change it back
-                # A line Gemini already corrected, heard again by Gemini: each vote is 2 of 3 with the line on
-                # screen as one voter, so words Gemini added once were often voted out the next window
-                # (08/12/2026, Gemini every window: zh-yixi 24 of 39 fixes changed again, 7 back to the old
-                # text, "所谓的" added at 38.8 s and removed at 46.2 s). relisten_refix: "agree" = change it
-                # only when two windows in a row agree; "lock" = never; "free" = as any line (before 08/12).
-                refix = self.cfg.get("relisten_refix", "agree")
-                if item[4] and trusted and refix == "lock":
-                    continue
-                if not newest:
-                    item[3] += 1
-                    if item[3] > 3 and not trusted:
-                        continue  # reviewed enough: stop touching it
-                if not new or _words(new) == _words(old):
-                    item[2] = None
-                    if new and trusted and self.cfg.get("relisten_lock_confirmed", False):
-                        item[4] = True  # Gemini heard the same: Deepgram windows must not change it later
-                    continue
-                n_old, n_new = len(_words(old)), len(_words(new))
-                low = float(self.cfg.get("relisten_min_keep", 0.5))  # 0.85 for CJK tested 07/12: no gain (94.9 vs 95.2%)
-                if not (low <= n_new / max(1, n_old) <= 2.0):
-                    # suspicious split: keep the text on screen. Chinese/Japanese count characters, so a
-                    # line that lost 15% lost whole words (zh-talk: 44 -> 34 chars, "当他们" gone, 04/12/2026)
-                    continue
-                if not newest and (not trusted or (item[4] and refix == "agree")) and item[2] != _words(new):
-                    # Older line: change it only when two windows in a row agree (local agreement),
-                    # otherwise lines flip back and forth ("Wha" <-> "What?").
-                    item[2] = _words(new)
-                    continue
-                self._apply_fix(old, new)
-                item[0], item[2] = new, None
-                item[4] = item[4] or trusted
-                changed += 1
+            for line, old, new, why in result:
+                if why == "fixed":
+                    self._apply_fix(old, new)
+                    changed += 1
             via = getattr(self, "_relisten_used", "?")
+            if self.cfg.get("debug_relisten"):
+                self.emit("relisten_dbg", {"via": via, "trusted": trusted, "trimmed": trimmed, "heard": heard,
+                                           "lines": [(ln.turn, old, new, why) for ln, old, new, why in result]})
             self.emit("second_pass", (f"fixed {changed} line(s)" if changed else "same") + f" via {via}")
 
     def _apply_fix(self, old: str, new: str):
@@ -965,9 +880,14 @@ class GeminiStableEngine(GeminiLiveEngine):
         dbg = self.emit if self.cfg.get("debug_drafts") else (lambda *_: None)
         cur_line, last_src, last_t = -1, "", 0.0
         pending = False
+        hold = DraftHold("none")  # drafts.py: hold the unstable end back
         while not self._stop.is_set():
             self._interim_evt.wait(0.05 if pending else 0.25)
             self._interim_evt.clear()
+            # caption style (Ctrl+M) -> how much of the draft to show; cfg draft_hold overrides
+            mode = self.cfg.get("draft_hold") or STYLE_DRAFT_HOLD.get(self.cfg.get("caption_style", "fast"), "none")
+            if mode != hold.mode:
+                hold = DraftHold(mode)
             with self._lock:
                 interim = self._interim
             if self.fast is not None and self.lang == "en":
@@ -981,6 +901,7 @@ class GeminiStableEngine(GeminiLiveEngine):
             if line_now != cur_line:
                 dbg("draft_dbg", ("line", line_now, src[:20]))
                 cur_line = line_now
+                hold.reset()
                 if not carry:
                     # a sentence was just queued (its own draft: _early_draft); what is in `src` now belongs to it
                     last_src = src
@@ -990,6 +911,16 @@ class GeminiStableEngine(GeminiLiveEngine):
             # One draft at a time, always of the newest text: parallel drafts slowed each other 2-3x
             # on a 4-core PC and held up the finished sentence's draft.
             every = 0.25 if self._offline_draft() is not None else self.PARTIAL_EVERY_S
+            # the speaker paused (no newer text to draft): show the held-back end of the last draft now
+            # Off by default: showing the held words brought the flicker back (agree + flush 0.35 s: ne_live
+            # zh-talk 1.05, ja-tokyo 1.02, as "none"), because the model rewrites earlier words too (09/12).
+            flush_s = float(self.cfg.get("draft_flush_s", 0))
+            if (flush_s > 0 and src == last_src and not state["busy"] and self._next_line == cur_line
+                    and time.time() - state.get("done_t", time.time()) >= flush_s):
+                show = hold.flush()
+                if show is not None:
+                    self._draft_for = cur_line
+                    self.emit("vi_partial", show)
             if src == last_src or units(src) < 2 or state["busy"] or time.time() - last_t < every:
                 pending = src != last_src and units(src) >= 2  # look again in 50 ms
                 continue
@@ -1006,10 +937,13 @@ class GeminiStableEngine(GeminiLiveEngine):
                     # still the same unfinished sentence, and newer than the draft on screen?
                     if vi and n > state["shown"] and self._next_line == line:
                         state["shown"] = n
-                        self._draft_for = line  # the id this sentence gets when it is committed
-                        self.emit("vi_partial", vi)
+                        show = hold.feed(vi)
+                        if show is not None:
+                            self._draft_for = line  # the id this sentence gets when it is committed
+                            self.emit("vi_partial", show)
                 finally:
                     state["busy"] = False
+                    state["done_t"] = time.time()
                     self._interim_evt.set()  # newer text may be waiting
             threading.Thread(target=run, daemon=True).start()
 

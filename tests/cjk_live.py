@@ -28,6 +28,7 @@ sys.path.insert(0, str(HERE))
 from cjk_eval import CLIPS, norm, reference, score, window_wav  # noqa: E402
 from live_caption.app import apply_mode, load_config, make_engine  # noqa: E402
 from live_caption.translate import make_translator  # noqa: E402
+from erasure import erasure  # noqa: E402  (flicker of the Vietnamese, tests/erasure.py)
 
 
 def run(clip: str, overrides: dict) -> dict:
@@ -127,7 +128,8 @@ def analyse(clip: str, events: list, cfg: dict) -> dict:
            "acc_read": round(acc["read"], 4), "fix_char": round(acc2["char"], 4), "fix_read": round(acc2["read"], 4), "fix_verb": round(acc2["verb"], 4),
            "fixes": sum(1 for _, k, _ in events if k == "en_fix"), "cues": len(reference(clip)), "matched": len(src_lags),
            "src_p50": q(src_lags, .5), "src_p90": q(src_lags, .9), "vi_p50": q(vi_lags, .5), "vi_p90": q(vi_lags, .9),
-           "lines": sum(1 for _, k, _ in events if k == "en_final"), "errors": [x for _, k, x in events if k == "error"][:3]}
+           "lines": sum(1 for _, k, _ in events if k == "en_final"), **erasure(events),
+           "errors": [x for _, k, x in events if k == "error"][:3]}
     (HERE / "videos" / f"{clip}.live.json").write_text(json.dumps({"summary": out, "events": events}, ensure_ascii=False),
                                                        encoding="utf-8")
     return out

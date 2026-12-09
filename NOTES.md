@@ -559,3 +559,5 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   | jlpt-n3 | 97.7% | 97.7% | 1.36 s | 0.84 |
   Trung trung bình 96.8% (6 clip), Nhật 97.5% (4 clip). Hai clip khó nhất (zh-yixi, zh-talk) vẫn dưới 96% khi không có Gemini;
   có Gemini trước đây 95.4-96.2%. Việc tiếp: chạy lại zh-yixi / zh-talk khi quota Gemini mới (~15:05 VN).
+  Chạy riêng zh-yixi (không song song, không Gemini): 95.3% · VI p90 0.93 s (p50 0.59) -> 1.52 s ở trên là do tranh CPU.
+  Lỗi còn lại của zh-yixi gần hết là tên riêng / từ mượn (Maze, 唱吧, 搜索引擎, BAT) -> cần Gemini nghe lại, không thêm từ khóa theo clip.

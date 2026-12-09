@@ -1,4 +1,5 @@
-"""Vietnamese minutes: topic, goal, what was decided and by whom, action items, open questions.
+"""Vietnamese minutes: topic, summary of what was said, goal, what was decided and by whom, action items, open questions.
+Written by the own endpoint first (Cài đặt › Nâng cao, e.g. "Highest"), Gemini only when that fails.
 
 After the meeting (from the saved transcript) or any time from the history panel (Tóm tắt button).
 
@@ -24,6 +25,10 @@ Write in Vietnamese, Markdown, short and concrete, with exactly these sections:
 
 ## Chủ đề
 1-2 câu: buổi này nói về gì, giữa ai với ai (nếu biết).
+
+## Tóm tắt
+Gạch đầu dòng theo thứ tự thời gian: từng ý chính đã được nói ra, mỗi ý 1 dòng ngắn, mở đầu bằng người nói khi
+biết ("Người 1: ..."). Gộp các câu cùng một ý; bỏ câu chào hỏi, từ đệm. Đủ để người không nghe vẫn nắm được đã nói gì.
 
 ## Mục tiêu
 Gạch đầu dòng: mục tiêu của buổi / của người nói (điều họ muốn đạt được).
@@ -66,6 +71,11 @@ RETRYABLE = {429, 500, 502, 503, 504}
 
 
 def summarize_text(cfg: dict, english: str) -> str:
+    return summarize(cfg, english)[0]
+
+
+def summarize(cfg: dict, english: str) -> tuple:
+    """(minutes in Markdown, "model that wrote them" + why an earlier one was skipped, if any)."""
     vocab = f"Names and terms that may appear: {cfg['vocabulary']}\n" if cfg.get("vocabulary") else ""
     prompt = PROMPT.format(vocab=vocab, transcript=english)
     errors = []
@@ -77,7 +87,7 @@ def summarize_text(cfg: dict, english: str) -> str:
             out = chat(cfg["custom_base_url"], cfg.get("custom_api_key", ""), cfg["custom_model"],
                        [{"role": "user", "content": prompt}], timeout=240)
             if out:
-                return out
+                return out, cfg["custom_model"]
             errors.append(f"{cfg['custom_model']}: empty answer")
         except Exception as e:
             code = getattr(getattr(e, "response", None), "status_code", None)
@@ -94,7 +104,8 @@ def summarize_text(cfg: dict, english: str) -> str:
                               json=body, timeout=120)
             if r.status_code == 200:
                 parts = r.json()["candidates"][0]["content"]["parts"]
-                return "".join(p.get("text", "") for p in parts).strip()
+                note = f" ({'; '.join(errors)})" if errors else ""
+                return "".join(p.get("text", "") for p in parts).strip(), model + note
             errors.append(f"{model}: HTTP {r.status_code}")
             if r.status_code not in RETRYABLE:
                 break

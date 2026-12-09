@@ -287,7 +287,7 @@ class History:
 
     # ------------------------------------------------------------ AI summary
     def summarize(self):
-        """Summary window: sections Chủ đề / Mục tiêu / Đã chốt (what, who, when) / Việc cần làm / Còn mở,
+        """Summary window: sections Chủ đề / Tóm tắt / Mục tiêu / Đã chốt (what, who, when) / Việc cần làm / Còn mở,
         written by the own endpoint (Cài đặt › Nâng cao) or Gemini from the lines so far. Runs in a thread;
         the window polls for the answer (Tk is not thread-safe)."""
         import threading
@@ -328,9 +328,9 @@ class History:
         result = {}
 
         def work():
-            from .summarize import summarize_text, transcript_of
+            from .summarize import summarize, transcript_of
             try:
-                result["text"] = summarize_text(self.o.cfg, transcript_of(rows))
+                result["text"], result["model"] = summarize(self.o.cfg, transcript_of(rows))
             except Exception as e:
                 result["text"] = f"Không tóm tắt được: {str(e)[:300]}"
 
@@ -339,7 +339,8 @@ class History:
                 win.after(300, poll)
                 return
             self._show_summary(result["text"])
-            self._sum_info.configure(text=time.strftime("Cập nhật %H:%M:%S") + f" · {len(rows)} câu")
+            by = f" · {result['model'][:60]}" if result.get("model") else ""
+            self._sum_info.configure(text=time.strftime("Cập nhật %H:%M:%S") + f" · {len(rows)} câu{by}")
 
         threading.Thread(target=work, daemon=True).start()
         win.after(300, poll)

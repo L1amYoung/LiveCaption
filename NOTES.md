@@ -563,3 +563,4 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   Lỗi còn lại của zh-yixi gần hết là tên riêng / từ mượn (Maze, 唱吧, 搜索引擎, BAT) -> cần Gemini nghe lại, không thêm từ khóa theo clip.
   Thử model khác của Deepgram cho bước nghe lại (cửa sổ 45 s, offline): zh-yixi nova-3 95.1 / nova-2 83.7 / whisper-large 94.6%;
   zh-talk 93.3 / 92.1 / 86.9% -> nova-3 vẫn tốt nhất, không đổi.
+  Chạy riêng ja-tokyo (không Gemini): 97.5% (kana) · VI p90 1.38 s (p50 0.65); riêng nhận dạng Deepgram đã p90 0.95 s.

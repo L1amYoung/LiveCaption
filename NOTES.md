@@ -570,3 +570,6 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   zh-talk 95.0% (bỏ từ đệm 97.4) · VI p90 1.80 s (src p90 1.57 s: Deepgram chậm lượt này). Gemini dùng ở 11/23 và 10/21 cửa sổ.
   KẾT LUẬN: gói miễn phí, tiếng Trung clip khó đứng ở ~95-96% (có hay không có Gemini đều vậy); clip dễ và HSK 96.8-98.3%.
   Tiếng Nhật đạt (96.3-98.0%). Muốn Trung khó ≥96% chắc chắn: Gemini trả phí ở mọi cửa sổ (người dùng đã từ chối).
+- 09/12 15:25: người dùng chấp nhận tiếng Trung khó ~95% (gói miễn phí). Release **v1.3.0** (latest): nút Tóm tắt, quy tắc nghe lại
+  mới, kiểu hiện nháp CJK. Zip 63 MB, đã kiểm không có config.json/log. Bản test D:\test\LiveCaption đã cập nhật (bản cũ ở
+  D:\test\LiveCaption-backup-v1.2.0), exe mở được, cửa sổ Tóm tắt chạy.

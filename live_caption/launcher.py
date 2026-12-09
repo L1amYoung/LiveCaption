@@ -378,6 +378,10 @@ class Launcher:
                  f"Deepgram key: {mark('deepgram')}    ·    Gemini key: {mark('gemini')}"]
         if need and not c.get(f"{need}_api_key"):
             lines.append(f"⚠ Cần nhập key {need.title()} trong Cài đặt trước khi bắt đầu.")
+        from .bootstrap import PROBLEM
+        if PROBLEM:  # why this old window and not the new one
+            lines.append("⚠ Giao diện mới chưa mở được: " + "; ".join(PROBLEM)[:220])
+            lines.append(f"   Chi tiết: {LOG}")
         from .models import missing, packages_missing
         ready = not missing() and not packages_missing()
         skipped = c.get("offline_models") == "skip"
@@ -488,10 +492,12 @@ def main(argv=None):
                 from .webui import run as run_webui
                 run_webui()
                 return
-            except Exception:
+            except Exception as e:
                 import traceback
                 traceback.print_exc()
                 print("HTML start window failed: using the Tk one")
+                from .bootstrap import PROBLEM
+                PROBLEM.append(f"{type(e).__name__}: {str(e)[:120]}")
         while True:
             mode = Launcher().run()
             if not mode:

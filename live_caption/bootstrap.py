@@ -2,8 +2,11 @@
 
 Runs at every start (fast when nothing is missing):
 1. Python packages from requirements.txt (pip, hidden window).
-2. WebView2 runtime for the start window (Microsoft's bootstrapper, silent). Windows 11 ships it;
-   if it still cannot be installed, the app falls back to the Tk start window.
+0. The .exe: clear Windows' "downloaded" mark from its own DLLs (unblock_bundle), else .NET refuses
+   pythonnet and the new start window cannot open.
+2. WebView2 runtime for the start window (Microsoft's bootstrapper: silent, then with its own window),
+   and a check for .NET Framework 4.6.2+ (pywebview needs both). Windows 10/11 usually have them.
+   If something is still missing, the app falls back to the Tk start window, which says why (PROBLEM).
 Offline models are downloaded later by the start window itself (with a progress bar).
 
 Uses only the standard library + Tk, because nothing else may be installed yet.
@@ -45,7 +48,56 @@ def webview2_installed() -> bool:
                     return True
         except OSError:
             continue
-    return False
+    return webview2_folder() is not None
+
+
+def webview2_folder():
+    """Folder of an installed WebView2 runtime version (has msedgewebview2.exe), or None. Some managed PCs
+    install the runtime without the EdgeUpdate registry key."""
+    roots = [os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", ""),
+             os.environ.get("LOCALAPPDATA", "")]
+    for root in filter(None, roots):
+        app = Path(root) / "Microsoft" / "EdgeWebView" / "Application"
+        if app.is_dir():
+            for v in sorted(app.iterdir(), reverse=True):
+                if (v / "msedgewebview2.exe").exists():
+                    return v
+    return None
+
+
+def dotnet_ok() -> bool:
+    """.NET Framework 4.6.2+ (pywebview's Windows window needs it; Windows 10 1607+ has it built in)."""
+    if sys.platform != "win32":
+        return True
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full") as k:
+            return winreg.QueryValueEx(k, "Release")[0] >= 394802
+    except OSError:
+        return False
+
+
+def unblock_bundle() -> int:
+    """Remove Windows' "downloaded from the Internet" mark (the Zone.Identifier stream) from the app's own
+    files. A zip from GitHub unpacked with Explorer marks every file, and .NET then refuses to load
+    pythonnet's Python.Runtime.dll -> "Failed to resolve Python.Runtime.Loader.Initialize" -> no new start
+    window (seen 09/12 on another PC). Same as PowerShell Unblock-File. Returns how many files it changed."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return 0
+    base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    done = 0
+    for f in [Path(sys.executable), *base.rglob("*")]:
+        if f.suffix.lower() in (".dll", ".pyd", ".exe"):
+            try:
+                os.remove(str(f) + ":Zone.Identifier")
+                done += 1
+            except OSError:
+                pass  # no mark (the usual case) or read-only folder
+    return done
+
+
+# Why the new start window cannot be used (the old Tk one shows it); empty when all is fine
+PROBLEM: list = []
 
 
 def _python_console() -> str:
@@ -71,18 +123,33 @@ def install_packages(names, say):
 
 
 def install_webview2(say):
-    say("Đang cài WebView2 của Microsoft (cho cửa sổ chính)…")
+    """Microsoft's Evergreen bootstrapper (needs internet). Silent first: per-machine with admin rights,
+    otherwise for this user only; then once more with Microsoft's own window. Raises if still missing."""
+    say("Đang cài WebView2 của Microsoft (cho cửa sổ chính, ~2 phút)…")
     exe = Path(tempfile.gettempdir()) / "MicrosoftEdgeWebview2Setup.exe"
-    urllib.request.urlretrieve(WEBVIEW2_URL, exe)
-    subprocess.run([str(exe), "/silent", "/install"], creationflags=NO_WINDOW, timeout=600)
+    try:
+        urllib.request.urlretrieve(WEBVIEW2_URL, exe)
+    except Exception as e:
+        raise RuntimeError(f"không tải được bộ cài ({type(e).__name__}): kiểm tra mạng / tường lửa công ty")
+    codes = []
+    for args in (["/silent", "/install"], ["/install"]):
+        codes.append(subprocess.run([str(exe), *args], creationflags=NO_WINDOW, timeout=900).returncode)
+        if webview2_installed():
+            return
+    raise RuntimeError(f"bộ cài của Microsoft không cài được (mã {codes}); máy có thể bị công ty chặn cài")
 
 
 def ensure() -> bool:
     """Install what is missing. Returns True when the HTML start window can be used."""
     pkgs = [] if getattr(sys, "frozen", False) else missing_packages()  # the .exe bundles them
+    n = unblock_bundle()
+    if n:
+        print(f"Unblocked {n} downloaded files (Zone.Identifier)")
     need_wv2 = not webview2_installed()
+    if not dotnet_ok():
+        PROBLEM.append(".NET Framework 4.6.2+: chưa có (cài từ trang Microsoft rồi mở lại app)")
     if not pkgs and not need_wv2:
-        return True
+        return not PROBLEM
     errors = []
 
     def work(say):
@@ -101,13 +168,18 @@ def ensure() -> bool:
     importlib.invalidate_caches()
     for e in errors:
         print("Setup problem:", e)
+    PROBLEM.extend(errors)
     still = missing_packages()
     core = {"soundcard", "numpy", "websockets", "requests"}
     if core & set(still):
         _fatal("Chưa cài được thư viện cần thiết: " + ", ".join(sorted(core & set(still))) +
                ".\nKiểm tra mạng rồi mở lại app.\n\nChi tiết: " + "; ".join(errors))
         sys.exit(1)
-    return "pywebview" not in still and webview2_installed()
+    if "pywebview" in still:
+        PROBLEM.append("thiếu thư viện pywebview")
+    if not webview2_installed() and not any(p.startswith("WebView2") for p in PROBLEM):
+        PROBLEM.append("WebView2: vẫn chưa có sau khi cài")
+    return not PROBLEM
 
 
 # ---------------------------------------------------------------- tiny Tk UI (stdlib only)
@@ -155,5 +227,6 @@ def _fatal(text):
 
 
 if __name__ == "__main__":
-    print("missing packages:", missing_packages(), "| webview2:", webview2_installed(), flush=True)
+    print("missing packages:", missing_packages(), "| webview2:", webview2_installed(), webview2_folder(),
+          "| .NET 4.6.2+:", dotnet_ok(), flush=True)
     os._exit(0)

@@ -564,3 +564,5 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   Thử model khác của Deepgram cho bước nghe lại (cửa sổ 45 s, offline): zh-yixi nova-3 95.1 / nova-2 83.7 / whisper-large 94.6%;
   zh-talk 93.3 / 92.1 / 86.9% -> nova-3 vẫn tốt nhất, không đổi.
   Chạy riêng ja-tokyo (không Gemini): 97.5% (kana) · VI p90 1.38 s (p50 0.65); riêng nhận dạng Deepgram đã p90 0.95 s.
+  14:21: chỉ gemini-2.5-flash còn quota (3.1-flash-lite / 3.5-flash / 3-flash-preview 429). Nghe lại bằng 2.5-flash
+  (16 cửa sổ vote, 19 Deepgram): zh-yixi 94.6% < 95.3% không Gemini -> 2.5-flash không giúp, không thêm vào danh sách.

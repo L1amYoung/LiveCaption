@@ -566,3 +566,7 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   Chạy riêng ja-tokyo (không Gemini): 97.5% (kana) · VI p90 1.38 s (p50 0.65); riêng nhận dạng Deepgram đã p90 0.95 s.
   14:21: chỉ gemini-2.5-flash còn quota (3.1-flash-lite / 3.5-flash / 3-flash-preview 429). Nghe lại bằng 2.5-flash
   (16 cửa sổ vote, 19 Deepgram): zh-yixi 94.6% < 95.3% không Gemini -> 2.5-flash không giúp, không thêm vào danh sách.
+  15:05, quota Gemini mới (3.1-flash-lite / 3.5-flash), chạy lần lượt: zh-yixi 95.1% (bỏ từ đệm 95.3) · VI p90 0.91 s;
+  zh-talk 95.0% (bỏ từ đệm 97.4) · VI p90 1.80 s (src p90 1.57 s: Deepgram chậm lượt này). Gemini dùng ở 11/23 và 10/21 cửa sổ.
+  KẾT LUẬN: gói miễn phí, tiếng Trung clip khó đứng ở ~95-96% (có hay không có Gemini đều vậy); clip dễ và HSK 96.8-98.3%.
+  Tiếng Nhật đạt (96.3-98.0%). Muốn Trung khó ≥96% chắc chắn: Gemini trả phí ở mọi cửa sổ (người dùng đã từ chối).

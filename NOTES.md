@@ -561,3 +561,5 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
   có Gemini trước đây 95.4-96.2%. Việc tiếp: chạy lại zh-yixi / zh-talk khi quota Gemini mới (~15:05 VN).
   Chạy riêng zh-yixi (không song song, không Gemini): 95.3% · VI p90 0.93 s (p50 0.59) -> 1.52 s ở trên là do tranh CPU.
   Lỗi còn lại của zh-yixi gần hết là tên riêng / từ mượn (Maze, 唱吧, 搜索引擎, BAT) -> cần Gemini nghe lại, không thêm từ khóa theo clip.
+  Thử model khác của Deepgram cho bước nghe lại (cửa sổ 45 s, offline): zh-yixi nova-3 95.1 / nova-2 83.7 / whisper-large 94.6%;
+  zh-talk 93.3 / 92.1 / 86.9% -> nova-3 vẫn tốt nhất, không đổi.

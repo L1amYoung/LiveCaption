@@ -538,3 +538,24 @@ không trả lời), 3.5-flash hết quota ngày (retry ~5.4 h). Chỉ có Deepg
 - Nghiên cứu bên thứ 3 (09/12): LocalAgreement (whisper_streaming), masking (Google, Arivazhagan 2020), stable partial
   (Azure / Amazon), Pipecat (bộ xử lý tách rời), Meet + Gemini Live Translate (2-3 s là "điểm ngọt"), Soniox (số tự công bố),
   SenseVoice/Paraformer (CPU ~15-20x thời gian thực).
+
+## 09/12 chiều: SenseVoice, Highest, tóm tắt, bộ test cuối (commit 4e05274)
+- SenseVoice (sherpa-onnx, int8, CPU) đã cài thử: offline từng đoạn ~6 s 94.9/95.1%, nhưng LIVE theo từng dòng chỉ 92.0 (zh-yixi) /
+  93.0% (zh-talk) vì âm thanh dòng bị cắt ở chỗ Deepgram chốt chữ (giữa từ). Cả cửa sổ 45 s 95.8% nhưng tốn 6-9 s CPU.
+  -> TẮT mặc định (`local_asr.py` giữ lại; không ngôn ngữ nào bật; model không tự tải).
+- Endpoint Highest (custom_*) chỉ nhận chữ: đưa âm thanh vào thì bịa (giống lời thật 7%) -> không thay Gemini nghe lại được.
+- Nút "Tóm tắt" trong cửa sổ lịch sử (`summarize.py`): Chủ đề / Mục tiêu / Đã chốt (chốt gì, ai chốt, lúc) / Việc cần làm / Còn mở.
+- Bộ test cuối 09/12, KHÔNG có Gemini (hết quota sáng nay), 3 clip chạy song song (độ trễ bị đẩy lên do tranh CPU):
+  | clip | chính xác (fix_read) | bỏ từ đệm (fix_verb) | VI p90 | ne_live |
+  | zh-yixi | 95.3% | 95.3% | 1.52 s | 0.58 |
+  | zh-talk | 94.8% | 97.1% | 0.94 s | 0.87 |
+  | zh-tw | 96.8% | 97.0% | 1.10 s | 1.64 |
+  | zh-friends | 98.3% | 98.3% | 0.80 s | 0.87 |
+  | hsk45-habits | 97.3% | 97.3% | 0.55 s | 0.69 |
+  | hsk45-sanguan | 98.1% | 98.6% | 1.05 s | 0.61 |
+  | ja-tokyo | 96.3% (kana) | 96.3% | 1.53 s | 1.00 |
+  | ja-himi | 98.0% | 98.0% | 1.14 s | 0.66 |
+  | jlpt-n2 | 97.9% | 97.9% | 1.27 s | 1.78 |
+  | jlpt-n3 | 97.7% | 97.7% | 1.36 s | 0.84 |
+  Trung trung bình 96.8% (6 clip), Nhật 97.5% (4 clip). Hai clip khó nhất (zh-yixi, zh-talk) vẫn dưới 96% khi không có Gemini;
+  có Gemini trước đây 95.4-96.2%. Việc tiếp: chạy lại zh-yixi / zh-talk khi quota Gemini mới (~15:05 VN).

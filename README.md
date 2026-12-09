@@ -64,6 +64,10 @@ Caption window keys: `Ctrl+H` history window (search `Ctrl+F`, export .srt/.txt)
 `Ctrl+K` topic · `Ctrl +` / `Ctrl -` text size · `Ctrl+E` show/hide source line · `Ctrl+T` always on top ·
 `Ctrl+L` clear · `Esc` back to the home screen.
 
+**Summary any time:** the *Tóm tắt* button in the history window writes a Vietnamese summary of everything so
+far, in sections: topic (*Chủ đề*), goal (*Mục tiêu*), what was decided, by whom and when (*Đã chốt*), action
+items (*Việc cần làm*) and open questions (*Còn mở*). It uses your own endpoint if set, otherwise Gemini (~5-10 s).
+
 After a meeting, in `transcripts/`: the live transcript (`YYYY-MM-DD_HHMM.md`), an accurate one from the whole
 recording (`….accurate.md`, the temporary recording is then deleted) and Vietnamese minutes (`….summary.md`).
 Logs: `logs/live-caption.log`.

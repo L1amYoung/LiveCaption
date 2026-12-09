@@ -31,6 +31,7 @@ MODELS = [
      "https://github.com/L1amYoung/LiveCaption/releases/download/models-cjk-1/opus-mt-zh-vi.zip", "zip", ""),
     ("Dịch nháp Nhật→Anh (~75 MB, rồi Argos Anh→Việt)", "opus-mt-ja-en",
      "https://github.com/L1amYoung/LiveCaption/releases/download/models-cjk-1/opus-mt-ja-en.zip", "zip", ""),
+    # SenseVoice (local_asr.py) is not downloaded: off by default, see languages.py Lang.local_asr.
     ("sherpa-onnx nghe tiếng Anh (tải ~320 MB, giữ ~70 MB)", "sherpa-onnx-streaming-zipformer-en-2023-06-26",
      "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
      "sherpa-onnx-streaming-zipformer-en-2023-06-26.tar.bz2", "tar", ""),

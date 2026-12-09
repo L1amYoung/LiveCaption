@@ -435,6 +435,9 @@ class GeminiStableEngine(GeminiLiveEngine):
                 window = window[1:]
             trimmed = len(window) < len(self._recent_turns)  # older audio exists before this window
             entry = Line(text=text, pcm=pcm, turn=turn)
+            local = self._local_asr()
+            if local is not None:
+                self._local_q.put((local, entry))  # heard once on this PC, in the background (local_asr.py)
             self._recent_turns.append(entry)
             self._recent_turns[:] = self._recent_turns[-12:]
             window = window + [entry]
@@ -447,12 +450,18 @@ class GeminiStableEngine(GeminiLiveEngine):
             premium = self._sp_n % every == 0
             ctx = context if len(window) == 1 else []
             audio = b"".join(ln.pcm for ln in window)
-            if premium and get_lang(self.lang).cjk and self.cfg.get("relisten_vote", True):
-                heard = self._vote_listen(audio, ctx, "".join(ln.text for ln in window))
-            else:
-                heard = self._listen_again(audio, ctx, premium=premium)
-            # an answer from a text model (Gemini) is trusted over Deepgram's for the lines of the window
-            trusted = not str(getattr(self, "_relisten_used", "")).startswith("deepgram")
+            heard = ""
+            if not premium and local is not None:
+                heard = self._local_heard(window)  # instead of asking Deepgram again
+            if not heard:
+                if premium and get_lang(self.lang).cjk and self.cfg.get("relisten_vote", True):
+                    heard = self._vote_listen(audio, ctx, "".join(ln.text for ln in window))
+                else:
+                    heard = self._listen_again(audio, ctx, premium=premium)
+                if local is not None and str(getattr(self, "_relisten_used", "")).startswith("deepgram"):
+                    heard = self._local_heard(window) or heard  # Gemini did not answer: on-PC text first
+            # an answer from a text model (Gemini) is trusted over Deepgram's / the on-PC recogniser's
+            trusted = "gemini" in str(getattr(self, "_relisten_used", ""))
             if not heard:
                 self.emit("second_pass", "no answer (quota/error)")
                 continue
@@ -469,6 +478,46 @@ class GeminiStableEngine(GeminiLiveEngine):
                 self.emit("relisten_dbg", {"via": via, "trusted": trusted, "trimmed": trimmed, "heard": heard,
                                            "lines": [(ln.turn, old, new, why) for ln, old, new, why in result]})
             self.emit("second_pass", (f"fixed {changed} line(s)" if changed else "same") + f" via {via}")
+
+    def _local_asr(self):
+        """On-PC recogniser for the language being heard (languages.py local_asr), loaded once per
+        language; None when the language has none, it is not downloaded or cfg local_asr is False."""
+        spec = get_lang(self.lang).local_asr
+        if not spec or not self.cfg.get("local_asr", True):
+            return None
+        cache = self.__dict__.setdefault("_local_models", {})
+        if self.lang not in cache:
+            from . import local_asr
+            from .app import ROOT
+            cache[self.lang] = local_asr.load(ROOT, spec, get_lang(self.lang).code.split("-")[0])
+            if cache[self.lang] is not None and not hasattr(self, "_local_q"):
+                self._local_q = queue.Queue()
+                threading.Thread(target=self._local_worker, daemon=True).start()
+        return cache[self.lang]
+
+    def _local_worker(self):
+        """Hears every finished line once with the on-PC recogniser (~1.4 s per 6 s line, 2 threads)."""
+        while not self._stop.is_set():
+            try:
+                model, line = self._local_q.get(timeout=0.3)
+            except queue.Empty:
+                continue
+            try:
+                line.local = model.transcribe(line.pcm)
+            except Exception as e:
+                line.local = ""
+                self.emit("error", f"Local recogniser: {str(e)[:100]}")
+
+    def _local_heard(self, window: list, wait_s: float = 4.0) -> str:
+        """The window's text from the on-PC recogniser, or "" when a line is not done in time."""
+        deadline = time.time() + wait_s
+        # wait for the newest line only: older ones were queued earlier (or never, e.g. before a language switch)
+        while window[-1].local is None and time.time() < deadline:
+            time.sleep(0.05)
+        if any(not ln.local for ln in window):
+            return ""
+        self._relisten_used = "local:sensevoice"
+        return "".join(ln.local for ln in window) if get_lang(self.lang).cjk else " ".join(ln.local for ln in window)
 
     def _apply_fix(self, old: str, new: str):
         """Replace an English line on screen and re-translate the Vietnamese line that held it."""

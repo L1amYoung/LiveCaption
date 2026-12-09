@@ -96,6 +96,7 @@ class Line:
     suggestion_trusted: bool = False  # ... and whether that window was Gemini
     reviews: int = 0               # windows that heard it again
     by_gemini: bool = False        # Gemini already corrected it
+    local: str | None = None       # heard by the on-PC recogniser (local_asr.py), None = not yet / none
 
 
 @dataclass

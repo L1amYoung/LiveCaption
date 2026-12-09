@@ -43,6 +43,11 @@ class Lang:
     fixups: tuple = ()
     # offline draft models in models/, best first; none available = Google draft
     draft_models: tuple = ()  # first one whose models are downloaded is used (translate.load_draft)
+    # speech recognition on this PC for second-pass windows that do not go to Gemini (local_asr.py);
+    # "" = ask Deepgram again (default everywhere). SenseVoice per line, live 09/12/2026: zh-yixi 92.0% /
+    # zh-talk 93.0% vs Deepgram 95.1 / 95.2% (a line's audio is cut where its text ended, mid-word);
+    # whole 45 s windows 95.8% but 6-9 s of CPU per window, which slowed the drafts. Kept off.
+    local_asr: str = ""
 
 
 LANGS = {

@@ -42,6 +42,11 @@ class History:
         self._export_menu.add_command(label="Copy toàn bộ tiếng Việt", command=lambda: self.copy_all("vi"))
         self._export_menu.add_command(label="Copy toàn bộ Anh + Việt", command=lambda: self.copy_all("both"))
         export.bind("<Button-1>", lambda e: self._export_menu.tk_popup(e.x_root, e.y_root))
+        # AI summary of everything so far: topic, goal, what was decided and by whom (summarize.py)
+        summary = tk.Label(head, text="Tóm tắt", **btn)
+        summary.pack(side="right", padx=(0, 6))
+        summary.bind("<Button-1>", lambda e: self.summarize())
+        self._font = font
         # search: type to highlight, Enter for the next match
         search = tk.Frame(w, bg=theme["bg"])
         search.pack(fill="x", padx=20, pady=(2, 8))
@@ -279,6 +284,74 @@ class History:
         with open(path, "w", encoding="utf-8-sig") as f:
             f.write(text + "\n")
         self.search_info.configure(text="đã xuất ✓")
+
+    # ------------------------------------------------------------ AI summary
+    def summarize(self):
+        """Summary window: sections Chủ đề / Mục tiêu / Đã chốt (what, who, when) / Việc cần làm / Còn mở,
+        written by the own endpoint (Cài đặt › Nâng cao) or Gemini from the lines so far. Runs in a thread;
+        the window polls for the answer (Tk is not thread-safe)."""
+        import threading
+        rows = self._entries()
+        win = getattr(self, "_sum_win", None)
+        if win is None or not win.winfo_exists():
+            win = self._sum_win = tk.Toplevel(self.win)
+            win.title("Tóm tắt · Live Caption")
+            win.configure(bg=self.theme["bg"])
+            win.geometry("560x640")
+            win.attributes("-topmost", True)
+            bar = tk.Frame(win, bg=self.theme["bg"])
+            bar.pack(fill="x", padx=16, pady=(12, 4))
+            btn = dict(bg="#2c2723", fg=self.theme["en"], font=(self._font, 9), padx=10, pady=3, cursor="hand2")
+            again = tk.Label(bar, text="Tóm tắt lại", **btn)
+            again.pack(side="right")
+            again.bind("<Button-1>", lambda e: self.summarize())
+            copy = tk.Label(bar, text="Copy", **btn)
+            copy.pack(side="right", padx=(0, 6))
+            copy.bind("<Button-1>", lambda e: self._copy(self._sum_text.get("1.0", "end").strip()))
+            self._sum_info = tk.Label(bar, text="", bg=self.theme["bg"], fg=self.theme["status"], font=(self._font, 9))
+            self._sum_info.pack(side="left")
+            t = self._sum_text = tk.Text(win, wrap="word", bg=self.theme["bg"], fg=self.theme["vi"], bd=0,
+                                         highlightthickness=0, font=(self._font, 11), padx=16, pady=8)
+            t.pack(fill="both", expand=True)
+            t.tag_configure("h", foreground=self.theme["en"], font=(self._font, 12, "bold"), spacing1=10, spacing3=4)
+            t.bind("<Key>", lambda e: None if (e.state & 0x4 and e.keysym.lower() in ("c", "a")) else "break")
+            try:
+                self.o._dark_frame_of(win)
+            except Exception:
+                pass
+        win.deiconify()
+        win.lift()
+        if not rows:
+            self._show_summary("Chưa có câu nào để tóm tắt.")
+            return
+        self._sum_info.configure(text=f"Đang tóm tắt {len(rows)} câu…")
+        result = {}
+
+        def work():
+            from .summarize import summarize_text, transcript_of
+            try:
+                result["text"] = summarize_text(self.o.cfg, transcript_of(rows))
+            except Exception as e:
+                result["text"] = f"Không tóm tắt được: {str(e)[:300]}"
+
+        def poll():
+            if "text" not in result:
+                win.after(300, poll)
+                return
+            self._show_summary(result["text"])
+            self._sum_info.configure(text=time.strftime("Cập nhật %H:%M:%S") + f" · {len(rows)} câu")
+
+        threading.Thread(target=work, daemon=True).start()
+        win.after(300, poll)
+
+    def _show_summary(self, md: str):
+        t = self._sum_text
+        t.delete("1.0", "end")
+        for line in md.splitlines():
+            if line.startswith("#"):
+                t.insert("end", line.lstrip("#").strip() + "\n", "h")
+            else:
+                t.insert("end", line + "\n")
 
     def clear(self):
         self.text.delete("1.0", "end")

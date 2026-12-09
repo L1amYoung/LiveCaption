@@ -1,4 +1,6 @@
-"""After the meeting: Vietnamese minutes + action items from the English transcript.
+"""Vietnamese minutes: topic, goal, what was decided and by whom, action items, open questions.
+
+After the meeting (from the saved transcript) or any time from the history panel (Tóm tắt button).
 
     python -m live_caption --summarize transcripts/2026-12-02_0930.md
 
@@ -13,30 +15,45 @@ import requests
 
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-PROMPT = """You are the note-taker for a Vietnamese IT professional who just had an English call,
-usually with partners in Singapore. Below is an automatic transcript (speech recognition, may
-contain mis-heard words; speakers are not labelled). Fix obvious recognition errors from context.
+PROMPT = """You are the note-taker for a Vietnamese professional. Below is an automatic transcript of a
+meeting, call or talk (speech recognition: may contain mis-heard words; the source language may be English,
+Chinese or Japanese; a Vietnamese machine translation may follow each line). Lines may start with a speaker
+label such as "Người 1" (voice-based, not a real name). Fix obvious recognition errors from context.
 
-Write in Vietnamese, Markdown, short and concrete:
+Write in Vietnamese, Markdown, short and concrete, with exactly these sections:
 
-## Tóm tắt
-3-6 gạch đầu dòng: các chủ đề chính và kết luận.
+## Chủ đề
+1-2 câu: buổi này nói về gì, giữa ai với ai (nếu biết).
 
-## Quyết định
-Gạch đầu dòng; ghi "Không có" nếu không có.
+## Mục tiêu
+Gạch đầu dòng: mục tiêu của buổi / của người nói (điều họ muốn đạt được).
 
-## Action items
-Bảng | Việc | Ai | Hạn |. Use "?" when the owner or deadline was not said. Keep the English
-names of people, systems and products as spoken.
+## Đã chốt
+Bảng | Chốt gì | Ai chốt | Lúc |. "Ai chốt" = người đã quyết định hoặc đồng ý cuối cùng: tên nếu được nói ra,
+không thì nhãn người nói ("Người 1"); "?" nếu không rõ. "Lúc" = giờ của dòng đó. Ghi "Chưa chốt gì" nếu không có.
 
-## Câu hỏi còn mở
-Gạch đầu dòng; ghi "Không có" nếu không có.
+## Việc cần làm
+Bảng | Việc | Ai | Hạn |. "?" khi không nói ai hoặc hạn. Ghi "Không có" nếu không có.
 
-Do not invent facts that are not in the transcript.
+## Còn mở
+Gạch đầu dòng: câu hỏi / vấn đề chưa có kết luận; "Không có" nếu không có.
+
+Keep names of people, systems and products as spoken. Do not invent facts that are not in the transcript.
 {vocab}
 TRANSCRIPT:
 {transcript}
 """
+
+
+def transcript_of(rows) -> str:
+    """History rows (line, time, speaker, source text, Vietnamese) -> transcript text for PROMPT."""
+    from .overlay import speaker_label
+    out = []
+    for _line, t0, spk, src, vi in rows:
+        who = (speaker_label(spk).rstrip(":") + ": ") if spk is not None else ""
+        stamp = time.strftime("%H:%M:%S", time.localtime(t0))
+        out.append(f"[{stamp}] {who}{src}" + (f"\n    VI: {vi}" if vi else ""))
+    return "\n".join(out)
 
 
 def english_part(md: str) -> str:
